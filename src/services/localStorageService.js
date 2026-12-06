@@ -2,11 +2,20 @@
  * Local PC File Storage Service
  * -----------------------------
  * Uploads images, 3D models (.glb, .gltf, .obj), textures, and other files
- * directly to the local PC filesystem (`local_uploads/`) via the local server API.
- *
- * Designed as an adapter so cloud storage (e.g., Supabase, S3, Firebase Storage)
- * can be swapped in later without changing UI components.
+ * directly into `public/uploads/` via the local server API so Vite includes
+ * all assets in production builds (`dist/uploads/`) for deployment anywhere.
  */
+
+/**
+ * Normalizes asset URLs (maps legacy `/local-uploads/...` paths to `/uploads/...`).
+ */
+export function resolveAssetUrl(url = "") {
+  if (!url) return "";
+  if (url.startsWith("/local-uploads/")) {
+    return url.replace("/local-uploads/", "/uploads/");
+  }
+  return url;
+}
 
 /**
  * Determine logical folder based on file extension.

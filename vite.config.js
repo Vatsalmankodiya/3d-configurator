@@ -18,4 +18,10 @@ function localPcStoragePlugin() {
 // https://vite.dev/config/
 export default defineConfig({
   plugins: [react(), localPcStoragePlugin()],
+  server: {
+    watch: {
+      // Prevent Vite from triggering HMR reloads when admin uploads files to public/uploads
+      ignored: ["**/public/uploads/**"],
+    },
+  },
 });

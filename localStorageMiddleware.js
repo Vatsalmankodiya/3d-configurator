@@ -1,7 +1,9 @@
 import fs from "fs";
 import path from "path";
 
-export const UPLOAD_ROOT = path.resolve(process.cwd(), "local_uploads");
+// Store uploaded assets inside `public/uploads` so `npm run build` copies them
+// into `dist/uploads` and they load automatically when deployed anywhere.
+export const UPLOAD_ROOT = path.resolve(process.cwd(), "public", "uploads");
 export const ALLOWED_FOLDERS = ["images", "models", "textures", "assets"];
 
 const MIME_TYPES = {
@@ -26,7 +28,7 @@ const MIME_TYPES = {
 };
 
 /**
- * Ensures local_uploads and its category subdirectories exist on disk.
+ * Ensures public/uploads and its category subdirectories exist on disk.
  */
 export function ensureUploadDirs() {
   if (!fs.existsSync(UPLOAD_ROOT)) {
@@ -72,8 +74,8 @@ function sanitizeFileName(rawName) {
 }
 
 /**
- * Shared Node HTTP middleware for local PC file upload, listing, deletion, and serving.
- * Used by Vite dev server, Vite preview server, and standalone server.js.
+ * Shared Node HTTP middleware for saving uploaded files into `public/uploads/`,
+ * listing, deleting, and serving them in dev & preview modes.
  */
 export function createLocalStorageMiddleware() {
   ensureUploadDirs();
@@ -82,18 +84,21 @@ export function createLocalStorageMiddleware() {
     const parsedUrl = new URL(req.url, "http://localhost");
     const pathname = decodeURIComponent(parsedUrl.pathname);
 
-    // 1. Serve files from local_uploads via /local-uploads/<folder>/<filename>
-    if (req.method === "GET" && pathname.startsWith("/local-uploads/")) {
-      const relativePath = pathname.replace(/^\/local-uploads\//, "");
+    // 1. Serve files from public/uploads via /uploads/<folder>/<filename>
+    //    (also supports legacy /local-uploads/ prefix seamlessly)
+    if (
+      req.method === "GET" &&
+      (pathname.startsWith("/uploads/") || pathname.startsWith("/local-uploads/"))
+    ) {
+      const relativePath = pathname.replace(/^\/(uploads|local-uploads)\//, "");
       const resolvedPath = path.resolve(UPLOAD_ROOT, relativePath);
 
-      // Strict path traversal check
       if (!resolvedPath.startsWith(UPLOAD_ROOT + path.sep)) {
         return sendJson(res, 403, { error: "Access denied" });
       }
 
       if (!fs.existsSync(resolvedPath) || fs.statSync(resolvedPath).isDirectory()) {
-        return sendJson(res, 404, { error: "File not found on local PC storage" });
+        return sendJson(res, 404, { error: "File not found in public/uploads" });
       }
 
       const stat = fs.statSync(resolvedPath);
@@ -108,16 +113,16 @@ export function createLocalStorageMiddleware() {
 
       const stream = fs.createReadStream(resolvedPath);
       stream.on("error", (err) => {
-        console.error("Error streaming local file:", err);
+        console.error("Error streaming uploaded file:", err);
         if (!res.headersSent) {
-          sendJson(res, 500, { error: "Failed to read local file" });
+          sendJson(res, 500, { error: "Failed to read file" });
         }
       });
       stream.pipe(res);
       return;
     }
 
-    // 2. Upload file directly to PC disk: POST /api/local-upload
+    // 2. Upload file directly into public/uploads/<folder>/: POST /api/local-upload
     if (req.method === "POST" && pathname === "/api/local-upload") {
       ensureUploadDirs();
 
@@ -127,14 +132,14 @@ export function createLocalStorageMiddleware() {
       const queryName = parsedUrl.searchParams.get("filename") || "";
       const originalName = sanitizeFileName(headerName || queryName || `upload_${Date.now()}`);
       const ext = path.extname(originalName);
-      const requestedFolder = parsedUrl.searchParams.get("folder") || String(req.headers["x-file-folder"] || "");
+      const requestedFolder =
+        parsedUrl.searchParams.get("folder") || String(req.headers["x-file-folder"] || "");
       const folder = resolveTargetFolder(requestedFolder, ext);
 
       const uniqueName = `${Date.now()}_${originalName}`;
       const targetDir = path.join(UPLOAD_ROOT, folder);
       const targetPath = path.join(targetDir, uniqueName);
 
-      // Safety check
       if (!targetPath.startsWith(targetDir + path.sep)) {
         return sendJson(res, 403, { error: "Invalid destination path" });
       }
@@ -160,12 +165,12 @@ export function createLocalStorageMiddleware() {
       writeStream.on("error", (err) => {
         console.error("Disk write error:", err);
         if (!res.headersSent) {
-          sendJson(res, 500, { error: `Failed to save file on PC: ${err.message}` });
+          sendJson(res, 500, { error: `Failed to save file in public/uploads: ${err.message}` });
         }
       });
 
       writeStream.on("finish", () => {
-        const publicUrl = `/local-uploads/${folder}/${encodeURIComponent(uniqueName)}`;
+        const publicUrl = `/uploads/${folder}/${encodeURIComponent(uniqueName)}`;
         sendJson(res, 200, {
           success: true,
           fileName: uniqueName,
@@ -182,7 +187,7 @@ export function createLocalStorageMiddleware() {
       return;
     }
 
-    // 3. List all stored files on PC: GET /api/local-files
+    // 3. List all stored files in public/uploads: GET /api/local-files
     if (req.method === "GET" && pathname === "/api/local-files") {
       ensureUploadDirs();
       const files = [];
@@ -204,14 +209,13 @@ export function createLocalStorageMiddleware() {
             relativePath: `${folder}/${entry}`,
             size: stat.size,
             mimeType: MIME_TYPES[ext] || "application/octet-stream",
-            url: `/local-uploads/${folder}/${encodeURIComponent(entry)}`,
+            url: `/uploads/${folder}/${encodeURIComponent(entry)}`,
             localPath: fullPath,
             updatedAt: stat.mtime.toISOString(),
           });
         }
       }
 
-      // Most recent first
       files.sort((a, b) => new Date(b.updatedAt) - new Date(a.updatedAt));
       return sendJson(res, 200, {
         storageRoot: UPLOAD_ROOT,
@@ -219,7 +223,7 @@ export function createLocalStorageMiddleware() {
       });
     }
 
-    // 4. Delete a file from local PC storage: DELETE /api/local-files?path=folder/name
+    // 4. Delete a file from public/uploads: DELETE /api/local-files?path=folder/name
     if (req.method === "DELETE" && pathname === "/api/local-files") {
       const rel = parsedUrl.searchParams.get("path");
       if (!rel) {

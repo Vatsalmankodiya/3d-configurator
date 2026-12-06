@@ -1,11 +1,12 @@
 import React from "react";
 import { Link } from "react-router-dom";
 import { useCart } from "../context/CartContext";
+import { resolveAssetUrl } from "../services/localStorageService";
 import { Plus, Box, Package } from "lucide-react";
 
 export const ProductCard = ({ product }) => {
   const { addToCart } = useCart();
-  const coverImage = product.images?.[0] || product.image;
+  const coverImage = resolveAssetUrl(product.images?.[0] || product.image);
 
   return (
     <div className="group bg-white rounded-xl overflow-hidden border border-neutral-200/60 hover:border-[#0d3422]/30 transition-all duration-300 hover:shadow-lg flex flex-col">

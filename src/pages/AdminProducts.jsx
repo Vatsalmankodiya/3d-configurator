@@ -4,6 +4,7 @@ import {
   subscribeToProducts,
   deleteFirestoreProduct,
 } from "../services/productService";
+import { resolveAssetUrl } from "../services/localStorageService";
 import { AdminHeader } from "../components/AdminHeader";
 import {
   Package,
@@ -105,7 +106,7 @@ export const AdminProducts = () => {
         ) : (
           <div className="divide-y divide-neutral-100">
             {products.map((product) => {
-              const cover = product.images?.[0] || product.image;
+              const cover = resolveAssetUrl(product.images?.[0] || product.image);
               const partCount = product.parts?.length || 0;
               return (
                 <div

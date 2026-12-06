@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
-import { uploadFileLocally } from "../services/localStorageService";
+import { uploadFileLocally, resolveAssetUrl } from "../services/localStorageService";
 import {
   getProductById,
   createFirestoreProduct,
@@ -62,9 +62,18 @@ export const AdminProductUpload = () => {
           price: product.price ?? "",
           description: product.description || "",
         });
-        setImages(product.images || (product.image ? [product.image] : []));
-        setModelUrl(product.modelUrl || "");
-        setParts(product.parts || []);
+        const rawImgs = product.images || (product.image ? [product.image] : []);
+        setImages(rawImgs.map(resolveAssetUrl));
+        setModelUrl(resolveAssetUrl(product.modelUrl || ""));
+        setParts(
+          (product.parts || []).map((p) => ({
+            ...p,
+            textures: (p.textures || []).map((t) => ({
+              ...t,
+              url: resolveAssetUrl(t.url),
+            })),
+          }))
+        );
       })
       .finally(() => {
         if (active) setLoadingInitial(false);

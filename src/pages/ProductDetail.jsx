@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { useParams, Link, useNavigate } from "react-router-dom";
 import { getProductById } from "../services/productService";
+import { resolveAssetUrl } from "../services/localStorageService";
 import { useCart } from "../context/CartContext";
 import { Model3DViewer } from "../components/Model3DViewer";
 import {
@@ -69,16 +70,21 @@ export const ProductDetail = () => {
     );
   }
 
-  const images =
+  const rawImages =
     product.images && product.images.length > 0
       ? product.images
       : product.image
       ? [product.image]
       : [];
+  const images = rawImages.map(resolveAssetUrl);
+  const resolvedModelUrl = resolveAssetUrl(product.modelUrl);
 
-  const customizableParts = (product.parts || []).filter(
-    (part) => part.textures && part.textures.length > 0
-  );
+  const customizableParts = (product.parts || [])
+    .filter((part) => part.textures && part.textures.length > 0)
+    .map((part) => ({
+      ...part,
+      textures: part.textures.map((t) => ({ ...t, url: resolveAssetUrl(t.url) })),
+    }));
 
   const handleSelectTexture = (partId, textureUrl) => {
     setSelectedPartTextures((prev) => ({
@@ -134,9 +140,9 @@ export const ProductDetail = () => {
             </div>
           )}
 
-          {viewMode === "3d" && product.modelUrl ? (
+          {viewMode === "3d" && resolvedModelUrl ? (
             <Model3DViewer
-              modelUrl={product.modelUrl}
+              modelUrl={resolvedModelUrl}
               partTextures={selectedPartTextures}
               className="aspect-square max-h-[540px]"
             />
