@@ -2,25 +2,105 @@ import React, { useEffect, useRef, useState } from "react";
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
+import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
+import { loadPbrMaterialBundle } from "../utils/pbrMapGenerator";
+import { resolveAssetUrl } from "../services/localStorageService";
 import { Box, AlertCircle, RotateCw } from "lucide-react";
 
 /**
- * Interactive 3D Viewer for .glb models stored locally on the PC.
- * Supports real-time per-part texture updates via `partTextures`:
- *   partTextures = { [partId]: textureUrl }
+ * Converts a MeshStandardMaterial (from GLTFLoader) into a MeshPhysicalMaterial
+ * while preserving all original maps and PBR scalars so sheen, clearcoat, and
+ * realistic material presets work across any GLB model.
+ */
+function upgradeToPhysicalMaterial(srcMat) {
+  if (!srcMat) {
+    return new THREE.MeshPhysicalMaterial({ color: 0xffffff, roughness: 0.6 });
+  }
+  const base = Array.isArray(srcMat) ? srcMat[0] : srcMat;
+  if (base.isMeshPhysicalMaterial) {
+    return base.clone();
+  }
+
+  const phys = new THREE.MeshPhysicalMaterial({
+    color: base.color ? base.color.clone() : new THREE.Color(0xffffff),
+    map: base.map || null,
+    normalMap: base.normalMap || null,
+    normalScale: base.normalScale ? base.normalScale.clone() : new THREE.Vector2(1, 1),
+    roughnessMap: base.roughnessMap || null,
+    metalnessMap: base.metalnessMap || null,
+    aoMap: base.aoMap || null,
+    aoMapIntensity: base.aoMapIntensity ?? 1,
+    bumpMap: base.bumpMap || null,
+    bumpScale: base.bumpScale ?? 1,
+    roughness: base.roughness ?? 0.6,
+    metalness: base.metalness ?? 0.0,
+    emissive: base.emissive ? base.emissive.clone() : new THREE.Color(0x000000),
+    emissiveMap: base.emissiveMap || null,
+    emissiveIntensity: base.emissiveIntensity ?? 1,
+    vertexColors: Boolean(base.vertexColors),
+    transparent: Boolean(base.transparent),
+    opacity: base.opacity ?? 1,
+    side: base.side ?? THREE.FrontSide,
+    envMapIntensity: 0.9,
+  });
+
+  return phys;
+}
+
+/**
+ * Normalizes texture input (string URL or full Firestore material object)
+ */
+function normalizeTextureConfig(texInput) {
+  if (!texInput) return null;
+  if (typeof texInput === "string") {
+    return {
+      textureUrl: resolveAssetUrl(texInput),
+      normalMapUrl: "",
+      roughnessMapUrl: "",
+      roughness: 0.56,
+      metalness: 0.02,
+      bumpScale: 1.15,
+      repeat: 3,
+      sheen: 0.25,
+      clearcoat: 0.08,
+    };
+  }
+  if (!texInput.textureUrl) return null;
+  return {
+    ...texInput,
+    textureUrl: resolveAssetUrl(texInput.textureUrl),
+    normalMapUrl: resolveAssetUrl(texInput.normalMapUrl || ""),
+    roughnessMapUrl: resolveAssetUrl(texInput.roughnessMapUrl || ""),
+    roughness: Number(texInput.roughness ?? 0.56),
+    metalness: Number(texInput.metalness ?? 0.02),
+    bumpScale: Number(texInput.bumpScale ?? 1.15),
+    repeat: Number(texInput.repeat ?? 3) || 1,
+    sheen: Number(texInput.sheen ?? 0.2),
+    clearcoat: Number(texInput.clearcoat ?? 0.08),
+  };
+}
+
+/**
+ * Interactive 3D Viewer for .glb models.
+ * Supports independent per-part PBR texture materials + color customization:
+ *   partTextures = { [partId]: textureObjectOrUrl }
+ *   partColors   = { [partId]: hexColor }
  */
 export const Model3DViewer = ({
   modelUrl,
   partTextures = {},
+  partColors = {},
+  onPartsDetected,
   className = "h-80 sm:h-96",
 }) => {
   const containerRef = useRef(null);
   const controlsRef = useRef(null);
-  const meshRegistryRef = useRef(new Map()); // partId -> { mesh, originalMap, originalColor }
-  const textureCacheRef = useRef(new Map()); // url -> THREE.Texture
+  const meshRegistryRef = useRef(new Map());
   const partTexturesRef = useRef(partTextures);
+  const partColorsRef = useRef(partColors);
+  const onPartsDetectedRef = useRef(onPartsDetected);
 
-  const [status, setStatus] = useState("loading"); // "loading" | "ready" | "error"
+  const [status, setStatus] = useState("loading");
   const [errorMsg, setErrorMsg] = useState("");
   const [autoRotate, setAutoRotate] = useState(true);
 
@@ -29,68 +109,127 @@ export const Model3DViewer = ({
   }, [partTextures]);
 
   useEffect(() => {
+    partColorsRef.current = partColors;
+  }, [partColors]);
+
+  useEffect(() => {
+    onPartsDetectedRef.current = onPartsDetected;
+  }, [onPartsDetected]);
+
+  useEffect(() => {
     if (controlsRef.current) {
       controlsRef.current.autoRotate = autoRotate;
     }
   }, [autoRotate]);
 
-  // Apply texture for every registered mesh based on current partTextures map
-  const applyPartTextures = (texturesMap) => {
+  const applyCustomizations = (texturesMap, colorsMap) => {
     const registry = meshRegistryRef.current;
     if (!registry || registry.size === 0) return;
 
-    const texLoader = new THREE.TextureLoader();
+    const applyMaterialState = (entry, pbrBundle, texConfig, selectedColor) => {
+      const {
+        mesh,
+        originalMap,
+        originalNormalMap,
+        originalNormalScale,
+        originalRoughnessMap,
+        originalRoughness,
+        originalMetalness,
+        originalColor,
+        originalVertexColors,
+        originalEmissive,
+        originalEmissiveMap,
+        originalSheen,
+        originalSheenColor,
+        originalClearcoat,
+      } = entry;
 
-    registry.forEach(({ mesh, originalMap, originalColor }, partId) => {
-      const selectedUrl = texturesMap?.[partId];
+      const mat = mesh.material;
+      if (!mat) return;
 
-      if (!selectedUrl) {
-        // Restore original material map & color
-        if (mesh.material) {
-          mesh.material.map = originalMap;
-          if (originalColor && mesh.material.color) {
-            mesh.material.color.copy(originalColor);
-          }
-          mesh.material.needsUpdate = true;
+      if (pbrBundle && texConfig) {
+        // PBR Material active (e.g., Leather, Fabric, Wood, Metal)
+        mat.normalMap = pbrBundle.normalMap;
+        const scaleVal = Math.max(0.2, texConfig.bumpScale ?? 1.0);
+        mat.normalScale.set(scaleVal, scaleVal);
+        mat.roughnessMap = pbrBundle.roughnessMap;
+        mat.roughness = texConfig.roughness ?? 0.56;
+        mat.metalness = texConfig.metalness ?? 0.02;
+        mat.sheen = texConfig.sheen ?? 0.0;
+        mat.clearcoat = texConfig.clearcoat ?? 0.0;
+        mat.vertexColors = false;
+        if (mat.emissive) mat.emissive.setHex(0x000000);
+        if ("emissiveMap" in mat) mat.emissiveMap = null;
+
+        if (selectedColor) {
+          // Independent color + PBR surface details:
+          // Use chroma-stripped detailMap so original photo color NEVER bleeds into selectedColor
+          mat.map = pbrBundle.detailMap;
+          mat.color.set(selectedColor);
+          if (mat.sheenColor) mat.sheenColor.set(selectedColor);
+        } else {
+          // Texture's natural uploaded appearance + full PBR normal & roughness maps
+          mat.map = pbrBundle.albedoMap;
+          mat.color.setHex(0xffffff);
+          if (mat.sheenColor) mat.sheenColor.setHex(0xffffff);
         }
+      } else if (selectedColor) {
+        // Solid Color only (no material texture selected):
+        // Remove original diffuse map & vertex colors so selectedColor replaces original color accurately
+        mat.map = null;
+        mat.normalMap = originalNormalMap;
+        if (originalNormalScale) mat.normalScale.copy(originalNormalScale);
+        mat.roughnessMap = originalRoughnessMap;
+        mat.roughness = originalRoughness;
+        mat.metalness = originalMetalness;
+        mat.sheen = originalSheen;
+        mat.clearcoat = originalClearcoat;
+        mat.vertexColors = false;
+        if (mat.emissive) mat.emissive.setHex(0x000000);
+        if ("emissiveMap" in mat) mat.emissiveMap = null;
+        mat.color.set(selectedColor);
+        if (mat.sheenColor) mat.sheenColor.set(selectedColor);
+      } else {
+        // Default / Original state: restore exact original GLB material
+        mat.map = originalMap;
+        mat.normalMap = originalNormalMap;
+        if (originalNormalScale) mat.normalScale.copy(originalNormalScale);
+        mat.roughnessMap = originalRoughnessMap;
+        mat.roughness = originalRoughness;
+        mat.metalness = originalMetalness;
+        mat.sheen = originalSheen;
+        if (originalSheenColor && mat.sheenColor) mat.sheenColor.copy(originalSheenColor);
+        mat.clearcoat = originalClearcoat;
+        mat.vertexColors = originalVertexColors;
+        if (originalColor) mat.color.copy(originalColor);
+        if (originalEmissive && mat.emissive) mat.emissive.copy(originalEmissive);
+        if ("emissiveMap" in mat) mat.emissiveMap = originalEmissiveMap;
+      }
+
+      mat.needsUpdate = true;
+    };
+
+    registry.forEach((entry, partId) => {
+      const texConfig = normalizeTextureConfig(texturesMap?.[partId]);
+      const selectedColor = colorsMap?.[partId] || "";
+
+      if (!texConfig) {
+        applyMaterialState(entry, null, null, selectedColor);
         return;
       }
 
-      // Check texture cache first for instant switching
-      if (textureCacheRef.current.has(selectedUrl)) {
-        const cachedTex = textureCacheRef.current.get(selectedUrl);
-        if (mesh.material) {
-          mesh.material.map = cachedTex;
-          if (mesh.material.color) {
-            mesh.material.color.setHex(0xffffff);
-          }
-          mesh.material.needsUpdate = true;
-        }
-        return;
-      }
+      const expectedUrl = texConfig.textureUrl;
 
-      texLoader.load(
-        selectedUrl,
-        (texture) => {
-          texture.colorSpace = THREE.SRGBColorSpace;
-          texture.flipY = false;
-          texture.wrapS = THREE.RepeatWrapping;
-          texture.wrapT = THREE.RepeatWrapping;
-          textureCacheRef.current.set(selectedUrl, texture);
-
-          if (mesh.material) {
-            mesh.material.map = texture;
-            if (mesh.material.color) {
-              mesh.material.color.setHex(0xffffff);
-            }
-            mesh.material.needsUpdate = true;
-          }
-        },
-        undefined,
-        (err) => {
-          console.error(`Failed to load texture for ${partId}:`, err);
-        }
-      );
+      loadPbrMaterialBundle(texConfig)
+        .then((bundle) => {
+          const latestConfig = normalizeTextureConfig(partTexturesRef.current?.[partId]);
+          if ((latestConfig?.textureUrl || "") !== expectedUrl) return;
+          const latestColor = partColorsRef.current?.[partId] || "";
+          applyMaterialState(entry, bundle, latestConfig, latestColor);
+        })
+        .catch((err) => {
+          console.error(`Failed to prepare PBR material for ${partId}:`, err);
+        });
     });
   };
 
@@ -112,22 +251,30 @@ export const Model3DViewer = ({
     renderer.setSize(width, height);
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     renderer.outputColorSpace = THREE.SRGBColorSpace;
-    renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.05;
+    renderer.toneMapping = THREE.NeutralToneMapping;
+    renderer.toneMappingExposure = 1.0;
+
+    // Studio IBL Environment so leather, wood, fabric, and metal react realistically to light
+    const pmremGenerator = new THREE.PMREMGenerator(renderer);
+    const roomEnv = new RoomEnvironment();
+    const envRenderTarget = pmremGenerator.fromScene(roomEnv, 0.04);
+    scene.environment = envRenderTarget.texture;
+    roomEnv.dispose();
+    pmremGenerator.dispose();
 
     container.innerHTML = "";
     container.appendChild(renderer.domElement);
 
-    // Studio lighting
-    const hemiLight = new THREE.HemisphereLight(0xffffff, 0xd1dbd4, 1.25);
+    // Neutral white studio lighting
+    const hemiLight = new THREE.HemisphereLight(0xffffff, 0xe8e8e8, 0.9);
     hemiLight.position.set(0, 10, 0);
     scene.add(hemiLight);
 
-    const mainDirLight = new THREE.DirectionalLight(0xffffff, 1.8);
+    const mainDirLight = new THREE.DirectionalLight(0xffffff, 1.45);
     mainDirLight.position.set(5, 8, 5);
     scene.add(mainDirLight);
 
-    const fillDirLight = new THREE.DirectionalLight(0xe6f2ea, 0.8);
+    const fillDirLight = new THREE.DirectionalLight(0xffffff, 0.65);
     fillDirLight.position.set(-5, 3, -5);
     scene.add(fillDirLight);
 
@@ -153,7 +300,6 @@ export const Model3DViewer = ({
 
         const root = gltf.scene;
 
-        // Auto-center and normalize scale
         const box = new THREE.Box3().setFromObject(root);
         const size = box.getSize(new THREE.Vector3());
         const center = box.getCenter(new THREE.Vector3());
@@ -165,26 +311,53 @@ export const Model3DViewer = ({
         root.position.y = -box.min.y * scale;
         root.position.z = -center.z * scale;
 
-        // Register each individual mesh part with its own cloned material
-        // so changing one part's texture never affects other parts.
         let meshIndex = 0;
+        const detectedList = [];
+
         root.traverse((node) => {
           if (node.isMesh) {
             const partId = `part_${meshIndex}`;
-            if (node.material) {
-              node.material = Array.isArray(node.material)
-                ? node.material[0].clone()
-                : node.material.clone();
-            } else {
-              node.material = new THREE.MeshStandardMaterial({ color: 0xffffff });
-            }
+            const rawName =
+              node.name?.trim() ||
+              (node.parent &&
+              node.parent.name &&
+              !["Scene", "RootNode"].includes(node.parent.name)
+                ? node.parent.name.trim()
+                : "");
+            const partName = rawName
+              ? rawName.replace(/[_-]+/g, " ")
+              : `Part ${meshIndex + 1}`;
+
+            const physMat = upgradeToPhysicalMaterial(node.material);
+            node.material = physMat;
 
             meshRegistryRef.current.set(partId, {
               mesh: node,
-              originalMap: node.material.map || null,
-              originalColor: node.material.color ? node.material.color.clone() : null,
+              originalMap: physMat.map || null,
+              originalNormalMap: physMat.normalMap || null,
+              originalNormalScale: physMat.normalScale ? physMat.normalScale.clone() : new THREE.Vector2(1, 1),
+              originalRoughnessMap: physMat.roughnessMap || null,
+              originalRoughness: physMat.roughness ?? 0.6,
+              originalMetalness: physMat.metalness ?? 0.0,
+              originalColor: physMat.color ? physMat.color.clone() : new THREE.Color(0xffffff),
+              originalVertexColors: Boolean(physMat.vertexColors),
+              originalEmissive: physMat.emissive ? physMat.emissive.clone() : null,
+              originalEmissiveMap: physMat.emissiveMap || null,
+              originalSheen: physMat.sheen ?? 0.0,
+              originalSheenColor: physMat.sheenColor ? physMat.sheenColor.clone() : null,
+              originalClearcoat: physMat.clearcoat ?? 0.0,
             });
 
+            detectedList.push({
+              partId,
+              partName,
+              meshIndex,
+              allowedColorIds: [],
+              defaultColorId: "",
+              allowedTextureIds: [],
+              defaultTextureId: "",
+              textures: [],
+            });
             meshIndex += 1;
           }
         });
@@ -193,8 +366,11 @@ export const Model3DViewer = ({
         controls.target.set(0, (size.y * scale) / 2, 0);
         controls.update();
 
-        // Apply any initially selected textures
-        applyPartTextures(partTexturesRef.current);
+        if (typeof onPartsDetectedRef.current === "function") {
+          onPartsDetectedRef.current(detectedList);
+        }
+
+        applyCustomizations(partTexturesRef.current, partColorsRef.current);
         setStatus("ready");
       },
       undefined,
@@ -218,6 +394,11 @@ export const Model3DViewer = ({
     };
 
     window.addEventListener("resize", handleResize);
+    let resizeObserver = null;
+    if (typeof ResizeObserver !== "undefined") {
+      resizeObserver = new ResizeObserver(handleResize);
+      resizeObserver.observe(container);
+    }
 
     let animId;
     const animate = () => {
@@ -231,8 +412,10 @@ export const Model3DViewer = ({
     return () => {
       disposed = true;
       window.removeEventListener("resize", handleResize);
+      if (resizeObserver) resizeObserver.disconnect();
       cancelAnimationFrame(animId);
       controls.dispose();
+      envRenderTarget.dispose();
       renderer.dispose();
       meshRegistryRef.current.clear();
       if (container.contains(renderer.domElement)) {
@@ -241,12 +424,12 @@ export const Model3DViewer = ({
     };
   }, [modelUrl]);
 
-  // Real-time update whenever user selects a texture for any part
+  // Real-time update whenever user selects a texture or color for any part
   useEffect(() => {
     if (status === "ready") {
-      applyPartTextures(partTextures);
+      applyCustomizations(partTextures, partColors);
     }
-  }, [partTextures, status]);
+  }, [partTextures, partColors, status]);
 
   return (
     <div

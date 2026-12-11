@@ -141,6 +141,7 @@ export async function createFirestoreOrder(orderData) {
       quantity: item.quantity,
       image: item.image || item.images?.[0] || "",
       selectedTextures: item.selectedTextures || {},
+      selectedColors: item.selectedColors || {},
     })),
     total: Number(orderData.total) || 0,
     status: "confirmed",

@@ -14,7 +14,10 @@ import { AdminProducts } from "./pages/AdminProducts";
 import { AdminProductUpload } from "./pages/AdminProductUpload";
 import { AdminOrders } from "./pages/AdminOrders";
 import { AdminUsers } from "./pages/AdminUsers";
+import { AdminColors } from "./pages/AdminColors";
+import { AdminTextures } from "./pages/AdminTextures";
 import { Unauthorized } from "./pages/Unauthorized";
+import { UVLogoMark } from "./components/BrandLogo";
 
 export function App() {
   return (
@@ -92,6 +95,22 @@ export function App() {
               </ProtectedRoute>
             }
           />
+          <Route
+            path="/admin/textures"
+            element={
+              <ProtectedRoute allowedRoles={["admin"]}>
+                <AdminTextures />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/admin/colors"
+            element={
+              <ProtectedRoute allowedRoles={["admin"]}>
+                <AdminColors />
+              </ProtectedRoute>
+            }
+          />
 
           <Route path="/unauthorized" element={<Unauthorized />} />
           <Route path="*" element={<Navigate to="/store" replace />} />
@@ -101,14 +120,12 @@ export function App() {
       {/* Modern Minimal Footer */}
       <footer className="bg-[#0a2719] text-white/80 py-12 border-t border-emerald-950 mt-auto">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs">
-          <div className="flex items-center gap-2">
-            <div className="w-5 h-5 rounded-full bg-white text-[#0d3422] flex items-center justify-center font-serif font-bold text-[10px]">
-              V
-            </div>
+          <div className="flex items-center gap-2.5">
+            <UVLogoMark size={24} inverted />
             <span className="font-serif tracking-wider font-semibold text-white">
-              VERDANT ATELIER
+              UV STORE
             </span>
-            <span className="text-white/40">• Minimalist Lifestyle Goods</span>
+            <span className="text-white/40">• 3D Customizable Goods</span>
           </div>
           <div className="text-white/60 text-center sm:text-right">
             <span>Powered by React 18, Tailwind CSS &amp; Firebase</span>

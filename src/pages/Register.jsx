@@ -3,6 +3,7 @@ import { Link, useNavigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
 import { Lock, Mail, User, ArrowRight, AlertCircle, Shield, AlertTriangle } from "lucide-react";
 import { formatFirebaseError } from "../utils/errorMessages";
+import { UVLogoMark } from "../components/BrandLogo";
 
 export const Register = () => {
   const [name, setName] = useState("");
@@ -65,11 +66,11 @@ export const Register = () => {
     <div className="min-h-[calc(100vh-140px)] flex items-center justify-center py-12 px-4 sm:px-6 lg:px-8">
       <div className="max-w-md w-full space-y-8 bg-white p-8 sm:p-10 rounded-2xl border border-neutral-200/80 shadow-xl shadow-neutral-100">
         <div className="text-center">
-          <div className="mx-auto w-12 h-12 rounded-full bg-[#0d3422] flex items-center justify-center text-white font-serif text-2xl font-bold shadow">
-            V
+          <div className="mx-auto flex justify-center">
+            <UVLogoMark size={48} />
           </div>
           <h2 className="mt-4 text-2xl font-serif font-bold text-neutral-900 tracking-tight">
-            Create an Account
+            Create a UV Store Account
           </h2>
           <p className="mt-2 text-xs text-neutral-500">
             Registered and stored dynamically in Firebase Auth &amp; Firestore

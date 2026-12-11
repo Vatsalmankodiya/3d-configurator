@@ -8,14 +8,18 @@ import {
   PlusCircle,
   ShoppingBag,
   Users,
+  Palette,
+  Layers,
 } from "lucide-react";
 
 const NAV_ITEMS = [
   { to: "/admin", label: "Overview", icon: LayoutDashboard, end: true },
+  { to: "/admin/users", label: "Users", icon: Users },
   { to: "/admin/products", label: "Products", icon: Package },
   { to: "/admin/upload-product", label: "Upload Product", icon: PlusCircle },
+  { to: "/admin/textures", label: "Add Texture", icon: Layers },
+  { to: "/admin/colors", label: "Add Color", icon: Palette },
   { to: "/admin/orders", label: "Orders", icon: ShoppingBag },
-  { to: "/admin/users", label: "Users", icon: Users },
 ];
 
 export const AdminHeader = ({
@@ -24,7 +28,7 @@ export const AdminHeader = ({
 }) => {
   return (
     <div className="mb-8 space-y-5">
-      {/* Dark Green Header Banner (Preserving Original Layout) */}
+      {/* Dark Green Header Banner */}
       <div className="bg-[#0d3422] text-white p-8 rounded-2xl relative overflow-hidden shadow-sm">
         <div className="relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-4">
           <div>

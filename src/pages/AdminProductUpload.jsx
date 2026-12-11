@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
 import { uploadFileLocally, resolveAssetUrl } from "../services/localStorageService";
@@ -7,6 +7,7 @@ import {
   createFirestoreProduct,
   updateFirestoreProduct,
 } from "../services/productService";
+import { subscribeToColors, subscribeToTextures, MATERIAL_PRESETS } from "../services/libraryService";
 import { detectGlbParts } from "../utils/glbParser";
 import { Model3DViewer } from "../components/Model3DViewer";
 import { AdminHeader } from "../components/AdminHeader";
@@ -15,7 +16,9 @@ import {
   Image as ImageIcon,
   Box,
   Layers,
+  Palette,
   X,
+  Check,
   CheckCircle2,
   AlertCircle,
   ArrowLeft,
@@ -29,7 +32,7 @@ const EMPTY_FORM = {
 };
 
 export const AdminProductUpload = () => {
-  const { id } = useParams(); // Present when editing an existing product
+  const { id } = useParams();
   const isEditing = Boolean(id);
   const navigate = useNavigate();
   const { currentUser } = useAuth();
@@ -39,16 +42,31 @@ export const AdminProductUpload = () => {
   const [images, setImages] = useState([]);
   const [modelUrl, setModelUrl] = useState("");
   const [parts, setParts] = useState([]);
-  const [previewPartTextures, setPreviewPartTextures] = useState({});
+
+  // Reusable Libraries from Firestore
+  const [colorLibrary, setColorLibrary] = useState([]);
+  const [textureLibrary, setTextureLibrary] = useState([]);
+
+  // Optional admin live preview overrides on top of defaults
+  const [previewColorIds, setPreviewColorIds] = useState({});
+  const [previewTextureIds, setPreviewTextureIds] = useState({});
 
   const [uploadingImages, setUploadingImages] = useState(false);
   const [imageProgress, setImageProgress] = useState(0);
   const [uploadingModel, setUploadingModel] = useState(false);
   const [modelProgress, setModelProgress] = useState(0);
   const [detectingParts, setDetectingParts] = useState(false);
-  const [uploadingPartId, setUploadingPartId] = useState(null);
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState(null);
+
+  useEffect(() => {
+    const unsubColors = subscribeToColors(setColorLibrary);
+    const unsubTextures = subscribeToTextures(setTextureLibrary);
+    return () => {
+      unsubColors();
+      unsubTextures();
+    };
+  }, []);
 
   useEffect(() => {
     if (!id) return;
@@ -67,11 +85,14 @@ export const AdminProductUpload = () => {
         setModelUrl(resolveAssetUrl(product.modelUrl || ""));
         setParts(
           (product.parts || []).map((p) => ({
-            ...p,
-            textures: (p.textures || []).map((t) => ({
-              ...t,
-              url: resolveAssetUrl(t.url),
-            })),
+            partId: p.partId,
+            partName: p.partName,
+            meshIndex: p.meshIndex,
+            allowedColorIds: p.allowedColorIds || [],
+            defaultColorId: p.defaultColorId || "",
+            allowedTextureIds: p.allowedTextureIds || [],
+            defaultTextureId: p.defaultTextureId || "",
+            textures: p.textures || [],
           }))
         );
       })
@@ -109,7 +130,7 @@ export const AdminProductUpload = () => {
         uploadedUrls.push(res.url);
       }
       setImages((prev) => [...prev, ...uploadedUrls]);
-      showNotice("success", `${uploadedUrls.length} image(s) stored locally on your PC.`);
+      showNotice("success", `${uploadedUrls.length} image(s) stored locally.`);
     } catch (err) {
       showNotice("error", err.message);
     } finally {
@@ -142,11 +163,20 @@ export const AdminProductUpload = () => {
       });
 
       setModelUrl(res.url);
-      setPreviewPartTextures({});
+      setPreviewColorIds({});
+      setPreviewTextureIds({});
 
       setDetectingParts(true);
       const detectedParts = await detectGlbParts(res.url);
-      setParts(detectedParts);
+      setParts(
+        detectedParts.map((p) => ({
+          ...p,
+          allowedColorIds: [],
+          defaultColorId: "",
+          allowedTextureIds: [],
+          defaultTextureId: "",
+        }))
+      );
 
       showNotice(
         "success",
@@ -164,47 +194,8 @@ export const AdminProductUpload = () => {
   const removeModel = () => {
     setModelUrl("");
     setParts([]);
-    setPreviewPartTextures({});
-  };
-
-  // Multiple Textures per Detected Part
-  const handlePartTexturesUpload = async (partId, e) => {
-    const files = Array.from(e.target.files || []);
-    if (files.length === 0) return;
-
-    setUploadingPartId(partId);
-    try {
-      const newTextures = [];
-      for (const file of files) {
-        const res = await uploadFileLocally(file, { folder: "textures" });
-        const cleanLabel = file.name.replace(/\.[^/.]+$/, "").replace(/[_-]+/g, " ");
-        newTextures.push({
-          id: `tex_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-          name: cleanLabel,
-          url: res.url,
-        });
-      }
-
-      setParts((prev) =>
-        prev.map((p) =>
-          p.partId === partId ? { ...p, textures: [...(p.textures || []), ...newTextures] } : p
-        )
-      );
-
-      if (newTextures[0]) {
-        setPreviewPartTextures((prev) => ({
-          ...prev,
-          [partId]: newTextures[0].url,
-        }));
-      }
-
-      showNotice("success", `Uploaded ${newTextures.length} texture(s) for part.`);
-    } catch (err) {
-      showNotice("error", err.message);
-    } finally {
-      setUploadingPartId(null);
-      e.target.value = "";
-    }
+    setPreviewColorIds({});
+    setPreviewTextureIds({});
   };
 
   const updatePartName = (partId, nextName) => {
@@ -213,37 +204,99 @@ export const AdminProductUpload = () => {
     );
   };
 
-  const updateTextureName = (partId, texId, nextName) => {
+  const togglePartColor = (partId, colorId) => {
     setParts((prev) =>
-      prev.map((p) =>
-        p.partId === partId
-          ? {
-              ...p,
-              textures: p.textures.map((t) =>
-                t.id === texId ? { ...t, name: nextName } : t
-              ),
-            }
-          : p
-      )
+      prev.map((p) => {
+        if (p.partId !== partId) return p;
+        const current = p.allowedColorIds || [];
+        const exists = current.includes(colorId);
+        const nextAllowed = exists
+          ? current.filter((cid) => cid !== colorId)
+          : [...current, colorId];
+        const nextDefault =
+          exists && p.defaultColorId === colorId ? "" : p.defaultColorId;
+
+        return {
+          ...p,
+          allowedColorIds: nextAllowed,
+          defaultColorId: nextDefault,
+        };
+      })
     );
   };
 
-  const removePartTexture = (partId, texId, texUrl) => {
+  const setPartDefaultColor = (partId, colorId) => {
     setParts((prev) =>
-      prev.map((p) =>
-        p.partId === partId
-          ? { ...p, textures: p.textures.filter((t) => t.id !== texId) }
-          : p
-      )
+      prev.map((p) => (p.partId === partId ? { ...p, defaultColorId: colorId } : p))
     );
-    if (previewPartTextures[partId] === texUrl) {
-      setPreviewPartTextures((prev) => {
-        const copy = { ...prev };
-        delete copy[partId];
-        return copy;
-      });
-    }
+    setPreviewColorIds((prev) => ({ ...prev, [partId]: colorId }));
   };
+
+  const togglePartTexture = (partId, textureId) => {
+    setParts((prev) =>
+      prev.map((p) => {
+        if (p.partId !== partId) return p;
+        const current = p.allowedTextureIds || [];
+        const exists = current.includes(textureId);
+        const nextAllowed = exists
+          ? current.filter((tid) => tid !== textureId)
+          : [...current, textureId];
+        const nextDefault =
+          exists && p.defaultTextureId === textureId ? "" : p.defaultTextureId;
+
+        return {
+          ...p,
+          allowedTextureIds: nextAllowed,
+          defaultTextureId: nextDefault,
+        };
+      })
+    );
+  };
+
+  const setPartDefaultTexture = (partId, textureId) => {
+    setParts((prev) =>
+      prev.map((p) => (p.partId === partId ? { ...p, defaultTextureId: textureId } : p))
+    );
+    setPreviewTextureIds((prev) => ({ ...prev, [partId]: textureId }));
+  };
+
+  // Resolve active preview colors & textures for Model3DViewer
+  const colorById = useMemo(
+    () => new Map(colorLibrary.map((c) => [c.id, c])),
+    [colorLibrary]
+  );
+  const textureById = useMemo(
+    () => new Map(textureLibrary.map((t) => [t.id, t])),
+    [textureLibrary]
+  );
+
+  const resolvedPreviewColors = useMemo(() => {
+    const map = {};
+    parts.forEach((p) => {
+      const cid =
+        previewColorIds[p.partId] !== undefined
+          ? previewColorIds[p.partId]
+          : p.defaultColorId;
+      if (cid && colorById.has(cid)) {
+        map[p.partId] = colorById.get(cid).hex;
+      }
+    });
+    return map;
+  }, [parts, previewColorIds, colorById]);
+
+  const resolvedPreviewTextures = useMemo(() => {
+    const map = {};
+    parts.forEach((p) => {
+      const tid =
+        previewTextureIds[p.partId] !== undefined
+          ? previewTextureIds[p.partId]
+          : p.defaultTextureId;
+      if (tid && textureById.has(tid)) {
+        map[p.partId] = textureById.get(tid);
+      }
+    });
+    return map;
+  }, [parts, previewTextureIds, textureById]);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -266,7 +319,16 @@ export const AdminProductUpload = () => {
         description: form.description,
         images,
         modelUrl,
-        parts,
+        parts: parts.map((p) => ({
+          partId: p.partId,
+          partName: p.partName,
+          meshIndex: p.meshIndex,
+          allowedColorIds: p.allowedColorIds || [],
+          defaultColorId: p.defaultColorId || "",
+          allowedTextureIds: p.allowedTextureIds || [],
+          defaultTextureId: p.defaultTextureId || "",
+          textures: p.textures || [],
+        })),
         createdBy: currentUser?.email || "",
       };
 
@@ -288,7 +350,7 @@ export const AdminProductUpload = () => {
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10">
       <AdminHeader
         title={isEditing ? "Edit Product" : "Upload New Product"}
-        subtitle="Enter product details, upload multiple images, attach a .glb 3D model, and assign textures per detected part."
+        subtitle="Enter product details, upload multiple images, attach a .glb 3D model, and assign colors, textures, and defaults per detected part."
       />
 
       <div className="mb-6">
@@ -363,6 +425,7 @@ export const AdminProductUpload = () => {
                   <option value="Home & Decor" />
                   <option value="Seating" />
                   <option value="Tables" />
+                  <option value="Apparel" />
                 </datalist>
               </div>
 
@@ -405,7 +468,7 @@ export const AdminProductUpload = () => {
                   2. Product Images (Multiple)
                 </h2>
                 <p className="text-xs text-neutral-500 mt-0.5">
-                  Upload one or more product photos. Stored locally on your PC.
+                  Upload one or more product photos. Stored locally in <code>public/uploads/images/</code>.
                 </p>
               </div>
 
@@ -467,15 +530,15 @@ export const AdminProductUpload = () => {
             )}
           </section>
 
-          {/* Section 3: 3D Model (.glb) + Part-wise Textures */}
+          {/* Section 3: 3D Model (.glb) + Part-wise Color & Texture Assignment */}
           <section className="bg-white p-6 sm:p-8 rounded-2xl border border-neutral-200 space-y-6">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-neutral-100 pb-3">
               <div>
                 <h2 className="text-base font-serif font-semibold text-[#0d3422]">
-                  3. 3D Model (.glb) &amp; Part-wise Textures
+                  3. 3D Model (.glb) &amp; Part-wise Material Configuration
                 </h2>
                 <p className="text-xs text-neutral-500 mt-0.5">
-                  Upload a <code>.glb</code> file to automatically detect its individual parts and upload textures for each part.
+                  Upload a <code>.glb</code> file to auto-detect parts, then assign colors, textures, and defaults from your libraries.
                 </p>
               </div>
 
@@ -524,27 +587,44 @@ export const AdminProductUpload = () => {
                   Upload a <code>.glb</code> file to automatically detect model parts
                 </p>
                 <p className="text-[11px] text-neutral-400 mt-1">
-                  Once detected, you can assign multiple textures separately to each part.
+                  Assign colors and PBR materials from your Admin Color &amp; Texture libraries.
                 </p>
               </div>
             ) : (
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-                <div className="lg:col-span-5 space-y-2">
+                {/* Live 3D Preview */}
+                <div className="lg:col-span-5 space-y-2 lg:sticky lg:top-24">
                   <Model3DViewer
                     modelUrl={modelUrl}
-                    partTextures={previewPartTextures}
+                    partColors={resolvedPreviewColors}
+                    partTextures={resolvedPreviewTextures}
                     className="h-80 sm:h-96"
                   />
                   <p className="text-[11px] text-neutral-400 text-center">
-                    Click any uploaded texture swatch to preview it live on that part.
+                    Live preview reflects each part&apos;s default color &amp; texture (or clicked option).
                   </p>
                 </div>
 
+                {/* Detected Parts + Library Assignments */}
                 <div className="lg:col-span-7 space-y-4">
-                  <div className="flex items-center justify-between">
+                  <div className="flex items-center justify-between flex-wrap gap-2">
                     <span className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-[#0d3422]">
                       <Layers size={14} /> Detected Parts ({parts.length})
                     </span>
+                    <div className="flex items-center gap-3 text-[11px]">
+                      <Link
+                        to="/admin/colors"
+                        className="text-[#0d3422] font-semibold hover:underline"
+                      >
+                        + Manage Colors ({colorLibrary.length})
+                      </Link>
+                      <Link
+                        to="/admin/textures"
+                        className="text-[#0d3422] font-semibold hover:underline"
+                      >
+                        + Manage Textures ({textureLibrary.length})
+                      </Link>
+                    </div>
                   </div>
 
                   {parts.length === 0 ? (
@@ -552,101 +632,186 @@ export const AdminProductUpload = () => {
                       No individual meshes were detected inside this GLB file.
                     </div>
                   ) : (
-                    <div className="space-y-4 max-h-[520px] overflow-y-auto pr-1">
-                      {parts.map((part) => (
-                        <div
-                          key={part.partId}
-                          className="p-4 rounded-xl border border-neutral-200 bg-neutral-50/40 space-y-3"
-                        >
-                          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                            <div className="flex items-center gap-2 flex-1">
-                              <span className="text-[10px] font-mono bg-emerald-100 text-[#0d3422] px-2 py-0.5 rounded font-semibold">
+                    <div className="space-y-5">
+                      {parts.map((part) => {
+                        const assignedColors = colorLibrary.filter((c) =>
+                          (part.allowedColorIds || []).includes(c.id)
+                        );
+                        const assignedTextures = textureLibrary.filter((t) =>
+                          (part.allowedTextureIds || []).includes(t.id)
+                        );
+
+                        return (
+                          <div
+                            key={part.partId}
+                            className="p-5 rounded-xl border border-neutral-200 bg-[#FAFAF8] space-y-4"
+                          >
+                            {/* Part Header */}
+                            <div className="flex items-center gap-2 border-b border-neutral-200/70 pb-3">
+                              <span className="text-[10px] font-mono bg-[#0d3422] text-white px-2 py-0.5 rounded font-semibold">
                                 #{part.meshIndex + 1}
                               </span>
                               <input
                                 type="text"
                                 value={part.partName}
                                 onChange={(e) => updatePartName(part.partId, e.target.value)}
-                                className="text-xs font-semibold text-neutral-900 bg-white border border-neutral-200 rounded-md px-2.5 py-1 focus:outline-none focus:ring-1 focus:ring-[#0d3422] w-full sm:w-56"
-                                title="Part label shown to customers"
+                                className="text-xs font-semibold text-neutral-900 bg-white border border-neutral-200 rounded-md px-2.5 py-1.5 focus:outline-none focus:ring-1 focus:ring-[#0d3422] flex-1"
+                                title="Customer-facing part name"
                               />
                             </div>
 
-                            <label className="cursor-pointer inline-flex items-center gap-1.5 px-3 py-1.5 bg-white border border-[#0d3422] text-[#0d3422] hover:bg-emerald-50 text-[11px] font-semibold rounded-lg transition self-start sm:self-auto">
-                              <Upload size={12} />
-                              {uploadingPartId === part.partId
-                                ? "Uploading..."
-                                : "Add Textures"}
-                              <input
-                                type="file"
-                                accept="image/*"
-                                multiple
-                                onChange={(e) => handlePartTexturesUpload(part.partId, e)}
-                                className="hidden"
-                              />
-                            </label>
-                          </div>
+                            {/* Assign Colors from Color Library */}
+                            <div className="space-y-2.5">
+                              <div className="flex items-center justify-between gap-2 flex-wrap">
+                                <span className="text-[11px] font-semibold uppercase tracking-wider text-neutral-700 inline-flex items-center gap-1.5">
+                                  <Palette size={13} className="text-[#0d3422]" /> Assign Colors (
+                                  {assignedColors.length})
+                                </span>
 
-                          {part.textures && part.textures.length > 0 ? (
-                            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 pt-1">
-                              {part.textures.map((tex) => {
-                                const isPreviewing =
-                                  previewPartTextures[part.partId] === tex.url;
-                                return (
-                                  <div
-                                    key={tex.id}
-                                    className={`p-2 rounded-lg border bg-white flex items-center gap-2 transition ${
-                                      isPreviewing
-                                        ? "border-[#0d3422] ring-1 ring-[#0d3422]"
-                                        : "border-neutral-200"
-                                    }`}
+                                <div className="flex items-center gap-2">
+                                  <span className="text-[11px] text-neutral-500">Default:</span>
+                                  <select
+                                    value={part.defaultColorId || ""}
+                                    onChange={(e) =>
+                                      setPartDefaultColor(part.partId, e.target.value)
+                                    }
+                                    className="text-[11px] bg-white border border-neutral-200 rounded-md px-2 py-1 text-neutral-700 focus:outline-none focus:ring-1 focus:ring-[#0d3422]"
                                   >
-                                    <button
-                                      type="button"
-                                      onClick={() =>
-                                        setPreviewPartTextures((prev) => ({
-                                          ...prev,
-                                          [part.partId]: isPreviewing ? "" : tex.url,
-                                        }))
-                                      }
-                                      className="w-9 h-9 rounded overflow-hidden border border-neutral-200 flex-shrink-0"
-                                      title="Preview texture on 3D part"
-                                    >
-                                      <img
-                                        src={tex.url}
-                                        alt={tex.name}
-                                        className="w-full h-full object-cover"
-                                      />
-                                    </button>
-                                    <input
-                                      type="text"
-                                      value={tex.name}
-                                      onChange={(e) =>
-                                        updateTextureName(part.partId, tex.id, e.target.value)
-                                      }
-                                      className="text-[11px] text-neutral-800 font-medium min-w-0 flex-1 bg-transparent border-b border-transparent focus:border-neutral-300 focus:outline-none truncate"
-                                    />
-                                    <button
-                                      type="button"
-                                      onClick={() =>
-                                        removePartTexture(part.partId, tex.id, tex.url)
-                                      }
-                                      className="text-neutral-400 hover:text-red-600 p-0.5 flex-shrink-0"
-                                      title="Remove texture"
-                                    >
-                                      <X size={13} />
-                                    </button>
-                                  </div>
-                                );
-                              })}
+                                    <option value="">Original GLB Color</option>
+                                    {assignedColors.map((c) => (
+                                      <option key={c.id} value={c.id}>
+                                        {c.name} ({c.hex})
+                                      </option>
+                                    ))}
+                                  </select>
+                                </div>
+                              </div>
+
+                              {colorLibrary.length === 0 ? (
+                                <p className="text-[11px] text-neutral-400">
+                                  No colors in library yet.{" "}
+                                  <Link
+                                    to="/admin/colors"
+                                    className="text-[#0d3422] font-semibold underline"
+                                  >
+                                    Add colors first
+                                  </Link>
+                                  .
+                                </p>
+                              ) : (
+                                <div className="flex flex-wrap gap-2">
+                                  {colorLibrary.map((c) => {
+                                    const selected = (part.allowedColorIds || []).includes(c.id);
+                                    return (
+                                      <button
+                                        key={c.id}
+                                        type="button"
+                                        onClick={() => {
+                                          togglePartColor(part.partId, c.id);
+                                          if (!selected) {
+                                            setPreviewColorIds((prev) => ({
+                                              ...prev,
+                                              [part.partId]: c.id,
+                                            }));
+                                          }
+                                        }}
+                                        className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-[11px] font-medium transition ${
+                                          selected
+                                            ? "bg-emerald-50 border-[#0d3422] text-[#0d3422] font-semibold"
+                                            : "bg-white border-neutral-200 text-neutral-600 hover:border-neutral-300"
+                                        }`}
+                                      >
+                                        <span
+                                          className="w-3.5 h-3.5 rounded-full border border-neutral-300 flex-shrink-0"
+                                          style={{ backgroundColor: c.hex }}
+                                        />
+                                        <span>{c.name}</span>
+                                        {selected && <Check size={12} className="text-[#0d3422]" />}
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                              )}
                             </div>
-                          ) : (
-                            <p className="text-[11px] text-neutral-400 italic">
-                              No textures assigned to this part yet.
-                            </p>
-                          )}
-                        </div>
-                      ))}
+
+                            {/* Assign Textures from Texture Library */}
+                            <div className="space-y-2.5 pt-3 border-t border-neutral-200/70">
+                              <div className="flex items-center justify-between gap-2 flex-wrap">
+                                <span className="text-[11px] font-semibold uppercase tracking-wider text-neutral-700 inline-flex items-center gap-1.5">
+                                  <Layers size={13} className="text-[#0d3422]" /> Assign Materials / Textures (
+                                  {assignedTextures.length})
+                                </span>
+
+                                <div className="flex items-center gap-2">
+                                  <span className="text-[11px] text-neutral-500">Default:</span>
+                                  <select
+                                    value={part.defaultTextureId || ""}
+                                    onChange={(e) =>
+                                      setPartDefaultTexture(part.partId, e.target.value)
+                                    }
+                                    className="text-[11px] bg-white border border-neutral-200 rounded-md px-2 py-1 text-neutral-700 focus:outline-none focus:ring-1 focus:ring-[#0d3422]"
+                                  >
+                                    <option value="">Original GLB Material</option>
+                                    {assignedTextures.map((t) => (
+                                      <option key={t.id} value={t.id}>
+                                        {t.name} (
+                                        {MATERIAL_PRESETS[t.materialType]?.label || t.materialType})
+                                      </option>
+                                    ))}
+                                  </select>
+                                </div>
+                              </div>
+
+                              {textureLibrary.length === 0 ? (
+                                <p className="text-[11px] text-neutral-400">
+                                  No textures in library yet.{" "}
+                                  <Link
+                                    to="/admin/textures"
+                                    className="text-[#0d3422] font-semibold underline"
+                                  >
+                                    Add textures first
+                                  </Link>
+                                  .
+                                </p>
+                              ) : (
+                                <div className="flex flex-wrap gap-2">
+                                  {textureLibrary.map((t) => {
+                                    const selected = (part.allowedTextureIds || []).includes(t.id);
+                                    return (
+                                      <button
+                                        key={t.id}
+                                        type="button"
+                                        onClick={() => {
+                                          togglePartTexture(part.partId, t.id);
+                                          if (!selected) {
+                                            setPreviewTextureIds((prev) => ({
+                                              ...prev,
+                                              [part.partId]: t.id,
+                                            }));
+                                          }
+                                        }}
+                                        className={`inline-flex items-center gap-2 pr-2.5 pl-1 py-1 rounded-lg border text-[11px] font-medium transition ${
+                                          selected
+                                            ? "bg-emerald-50 border-[#0d3422] text-[#0d3422] font-semibold"
+                                            : "bg-white border-neutral-200 text-neutral-600 hover:border-neutral-300"
+                                        }`}
+                                      >
+                                        <img
+                                          src={resolveAssetUrl(t.textureUrl)}
+                                          alt={t.name}
+                                          className="w-6 h-6 rounded object-cover border border-neutral-200"
+                                        />
+                                        <span>{t.name}</span>
+                                        {selected && <Check size={12} className="text-[#0d3422]" />}
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
                     </div>
                   )}
                 </div>
@@ -663,7 +828,7 @@ export const AdminProductUpload = () => {
             </Link>
             <button
               type="submit"
-              disabled={saving || uploadingImages || uploadingModel || Boolean(uploadingPartId)}
+              disabled={saving || uploadingImages || uploadingModel}
               className="px-8 py-3.5 bg-[#0d3422] hover:bg-[#15462e] text-white text-sm font-semibold rounded-xl shadow-md transition disabled:opacity-50"
             >
               {saving

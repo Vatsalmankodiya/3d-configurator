@@ -25,6 +25,18 @@ service cloud.firestore {
       allow write: if isAdmin();
     }
 
+    // Reusable Color Library: readable by anyone, writable by admins
+    match /colors/{colorId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    // Reusable Texture & Material Library: readable by anyone, writable by admins
+    match /textures/{textureId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
     // Orders collection: authenticated users can create & read their own; admins read all
     match /orders/{orderId} {
       allow read: if isAuthenticated() && (resource.data.userId == request.auth.uid || isAdmin());

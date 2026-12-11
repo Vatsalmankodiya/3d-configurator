@@ -9,6 +9,7 @@ import {
   Menu,
   X,
 } from "lucide-react";
+import { UVLogoMark } from "./BrandLogo";
 
 export const Navbar = () => {
   const { currentUser, userRole, logout, isFirebaseConfigured } = useAuth();
@@ -40,16 +41,16 @@ export const Navbar = () => {
 
       <nav className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-20 flex items-center justify-between">
         {/* Brand Logo */}
-        <Link to="/" className="flex items-center gap-2 group">
-          <div className="w-8 h-8 rounded-full bg-[#0d3422] flex items-center justify-center text-white font-serif font-bold text-lg shadow-sm transition-transform group-hover:scale-105">
-            V
+        <Link to="/" className="flex items-center gap-2.5 group">
+          <div className="transition-transform group-hover:scale-105">
+            <UVLogoMark size={36} />
           </div>
           <div className="flex flex-col">
-            <span className="text-xl font-serif font-semibold tracking-tight text-[#0d3422]">
-              VERDANT
+            <span className="text-xl font-serif font-bold tracking-tight text-[#0d3422]">
+              UV STORE
             </span>
             <span className="text-[9px] uppercase tracking-[0.25em] text-neutral-400 font-sans -mt-1">
-              Atelier
+              3D Studio
             </span>
           </div>
         </Link>
