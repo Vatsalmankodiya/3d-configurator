@@ -3,8 +3,13 @@ import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
-import { loadPbrMaterialBundle } from "../utils/pbrMapGenerator";
-import { resolveAssetUrl } from "../services/localStorageService";
+import {
+  loadPbrMaterialBundle,
+  normalizeTextureConfig,
+  applyPbrToPhysicalMaterial,
+  ensureColorRampShader,
+  disableColorRampShader,
+} from "../utils/pbrMapGenerator";
 import { Box, AlertCircle, RotateCw } from "lucide-react";
 
 /**
@@ -45,39 +50,6 @@ function upgradeToPhysicalMaterial(srcMat) {
   });
 
   return phys;
-}
-
-/**
- * Normalizes texture input (string URL or full Firestore material object)
- */
-function normalizeTextureConfig(texInput) {
-  if (!texInput) return null;
-  if (typeof texInput === "string") {
-    return {
-      textureUrl: resolveAssetUrl(texInput),
-      normalMapUrl: "",
-      roughnessMapUrl: "",
-      roughness: 0.56,
-      metalness: 0.02,
-      bumpScale: 1.15,
-      repeat: 3,
-      sheen: 0.25,
-      clearcoat: 0.08,
-    };
-  }
-  if (!texInput.textureUrl) return null;
-  return {
-    ...texInput,
-    textureUrl: resolveAssetUrl(texInput.textureUrl),
-    normalMapUrl: resolveAssetUrl(texInput.normalMapUrl || ""),
-    roughnessMapUrl: resolveAssetUrl(texInput.roughnessMapUrl || ""),
-    roughness: Number(texInput.roughness ?? 0.56),
-    metalness: Number(texInput.metalness ?? 0.02),
-    bumpScale: Number(texInput.bumpScale ?? 1.15),
-    repeat: Number(texInput.repeat ?? 3) || 1,
-    sheen: Number(texInput.sheen ?? 0.2),
-    clearcoat: Number(texInput.clearcoat ?? 0.08),
-  };
 }
 
 /**
@@ -140,42 +112,23 @@ export const Model3DViewer = ({
         originalEmissive,
         originalEmissiveMap,
         originalSheen,
+        originalSheenRoughness,
         originalSheenColor,
         originalClearcoat,
+        originalClearcoatRoughness,
+        originalReflectivity,
       } = entry;
 
       const mat = mesh.material;
       if (!mat) return;
 
       if (pbrBundle && texConfig) {
-        // PBR Material active (e.g., Leather, Fabric, Wood, Metal)
-        mat.normalMap = pbrBundle.normalMap;
-        const scaleVal = Math.max(0.2, texConfig.bumpScale ?? 1.0);
-        mat.normalScale.set(scaleVal, scaleVal);
-        mat.roughnessMap = pbrBundle.roughnessMap;
-        mat.roughness = texConfig.roughness ?? 0.56;
-        mat.metalness = texConfig.metalness ?? 0.02;
-        mat.sheen = texConfig.sheen ?? 0.0;
-        mat.clearcoat = texConfig.clearcoat ?? 0.0;
-        mat.vertexColors = false;
-        if (mat.emissive) mat.emissive.setHex(0x000000);
-        if ("emissiveMap" in mat) mat.emissiveMap = null;
-
-        if (selectedColor) {
-          // Independent color + PBR surface details:
-          // Use chroma-stripped detailMap so original photo color NEVER bleeds into selectedColor
-          mat.map = pbrBundle.detailMap;
-          mat.color.set(selectedColor);
-          if (mat.sheenColor) mat.sheenColor.set(selectedColor);
-        } else {
-          // Texture's natural uploaded appearance + full PBR normal & roughness maps
-          mat.map = pbrBundle.albedoMap;
-          mat.color.setHex(0xffffff);
-          if (mat.sheenColor) mat.sheenColor.setHex(0xffffff);
-        }
+        applyPbrToPhysicalMaterial(mat, pbrBundle, texConfig, selectedColor);
+        return;
       } else if (selectedColor) {
         // Solid Color only (no material texture selected):
         // Remove original diffuse map & vertex colors so selectedColor replaces original color accurately
+        disableColorRampShader(mat);
         mat.map = null;
         mat.normalMap = originalNormalMap;
         if (originalNormalScale) mat.normalScale.copy(originalNormalScale);
@@ -183,7 +136,10 @@ export const Model3DViewer = ({
         mat.roughness = originalRoughness;
         mat.metalness = originalMetalness;
         mat.sheen = originalSheen;
+        mat.sheenRoughness = originalSheenRoughness;
         mat.clearcoat = originalClearcoat;
+        mat.clearcoatRoughness = originalClearcoatRoughness;
+        if ("reflectivity" in mat) mat.reflectivity = originalReflectivity;
         mat.vertexColors = false;
         if (mat.emissive) mat.emissive.setHex(0x000000);
         if ("emissiveMap" in mat) mat.emissiveMap = null;
@@ -191,6 +147,7 @@ export const Model3DViewer = ({
         if (mat.sheenColor) mat.sheenColor.set(selectedColor);
       } else {
         // Default / Original state: restore exact original GLB material
+        disableColorRampShader(mat);
         mat.map = originalMap;
         mat.normalMap = originalNormalMap;
         if (originalNormalScale) mat.normalScale.copy(originalNormalScale);
@@ -198,8 +155,11 @@ export const Model3DViewer = ({
         mat.roughness = originalRoughness;
         mat.metalness = originalMetalness;
         mat.sheen = originalSheen;
+        mat.sheenRoughness = originalSheenRoughness;
         if (originalSheenColor && mat.sheenColor) mat.sheenColor.copy(originalSheenColor);
         mat.clearcoat = originalClearcoat;
+        mat.clearcoatRoughness = originalClearcoatRoughness;
+        if ("reflectivity" in mat) mat.reflectivity = originalReflectivity;
         mat.vertexColors = originalVertexColors;
         if (originalColor) mat.color.copy(originalColor);
         if (originalEmissive && mat.emissive) mat.emissive.copy(originalEmissive);
@@ -208,6 +168,11 @@ export const Model3DViewer = ({
 
       mat.needsUpdate = true;
     };
+
+    const getBundleKey = (cfg) =>
+      cfg
+        ? `${cfg.textureUrl}|${cfg.normalMapUrl}|${cfg.roughnessMapUrl}|${cfg.repeat}`
+        : "";
 
     registry.forEach((entry, partId) => {
       const texConfig = normalizeTextureConfig(texturesMap?.[partId]);
@@ -218,12 +183,12 @@ export const Model3DViewer = ({
         return;
       }
 
-      const expectedUrl = texConfig.textureUrl;
+      const expectedKey = getBundleKey(texConfig);
 
       loadPbrMaterialBundle(texConfig)
         .then((bundle) => {
           const latestConfig = normalizeTextureConfig(partTexturesRef.current?.[partId]);
-          if ((latestConfig?.textureUrl || "") !== expectedUrl) return;
+          if (getBundleKey(latestConfig) !== expectedKey) return;
           const latestColor = partColorsRef.current?.[partId] || "";
           applyMaterialState(entry, bundle, latestConfig, latestColor);
         })
@@ -329,6 +294,7 @@ export const Model3DViewer = ({
               : `Part ${meshIndex + 1}`;
 
             const physMat = upgradeToPhysicalMaterial(node.material);
+            ensureColorRampShader(physMat);
             node.material = physMat;
 
             meshRegistryRef.current.set(partId, {
@@ -344,8 +310,11 @@ export const Model3DViewer = ({
               originalEmissive: physMat.emissive ? physMat.emissive.clone() : null,
               originalEmissiveMap: physMat.emissiveMap || null,
               originalSheen: physMat.sheen ?? 0.0,
+              originalSheenRoughness: physMat.sheenRoughness ?? 1.0,
               originalSheenColor: physMat.sheenColor ? physMat.sheenColor.clone() : null,
               originalClearcoat: physMat.clearcoat ?? 0.0,
+              originalClearcoatRoughness: physMat.clearcoatRoughness ?? 0.0,
+              originalReflectivity: "reflectivity" in physMat ? physMat.reflectivity : 0.5,
             });
 
             detectedList.push({

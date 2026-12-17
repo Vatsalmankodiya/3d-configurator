@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { AdminHeader } from "../components/AdminHeader";
+import { MaterialPreview3D } from "../components/MaterialPreview3D";
 import { uploadFileLocally, resolveAssetUrl } from "../services/localStorageService";
 import {
   MATERIAL_PRESETS,
@@ -16,6 +17,8 @@ import {
   CheckCircle2,
   AlertCircle,
   Sparkles,
+  X,
+  RotateCcw,
 } from "lucide-react";
 
 const DEFAULT_FORM = {
@@ -59,7 +62,7 @@ export const AdminTextures = () => {
     setForm(DEFAULT_FORM);
   };
 
-  const handleMaterialTypeChange = (typeKey) => {
+  const applyPresetValues = (typeKey) => {
     const preset = MATERIAL_PRESETS[typeKey] || MATERIAL_PRESETS.custom;
     setForm((prev) => ({
       ...prev,
@@ -69,7 +72,10 @@ export const AdminTextures = () => {
       bumpScale: preset.bumpScale,
       repeat: preset.repeat,
       sheen: preset.sheen,
+      sheenRoughness: preset.sheenRoughness,
       clearcoat: preset.clearcoat,
+      clearcoatRoughness: preset.clearcoatRoughness,
+      reflectivity: preset.reflectivity,
     }));
   };
 
@@ -101,6 +107,10 @@ export const AdminTextures = () => {
     }
   };
 
+  const clearOptionalMap = (fieldName) => {
+    setForm((prev) => ({ ...prev, [fieldName]: "" }));
+  };
+
   const handleSubmit = async (e) => {
     e.preventDefault();
     if (!form.name.trim()) {
@@ -130,19 +140,25 @@ export const AdminTextures = () => {
   };
 
   const handleEdit = (tex) => {
+    const typeKey = tex.materialType || "leather";
+    const preset = MATERIAL_PRESETS[typeKey] || MATERIAL_PRESETS.custom;
+
     setEditingId(tex.id);
     setForm({
       name: tex.name || "",
-      materialType: tex.materialType || "leather",
+      materialType: typeKey,
       textureUrl: resolveAssetUrl(tex.textureUrl || ""),
       normalMapUrl: resolveAssetUrl(tex.normalMapUrl || ""),
       roughnessMapUrl: resolveAssetUrl(tex.roughnessMapUrl || ""),
-      roughness: tex.roughness ?? 0.56,
-      metalness: tex.metalness ?? 0.02,
-      bumpScale: tex.bumpScale ?? 1.25,
-      repeat: tex.repeat ?? 3,
-      sheen: tex.sheen ?? 0.25,
-      clearcoat: tex.clearcoat ?? 0.12,
+      roughness: tex.roughness ?? preset.roughness,
+      metalness: tex.metalness ?? preset.metalness,
+      bumpScale: tex.bumpScale ?? preset.bumpScale,
+      repeat: tex.repeat ?? preset.repeat,
+      sheen: tex.sheen ?? preset.sheen,
+      sheenRoughness: tex.sheenRoughness ?? preset.sheenRoughness,
+      clearcoat: tex.clearcoat ?? preset.clearcoat,
+      clearcoatRoughness: tex.clearcoatRoughness ?? preset.clearcoatRoughness,
+      reflectivity: tex.reflectivity ?? preset.reflectivity,
     });
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
@@ -158,7 +174,7 @@ export const AdminTextures = () => {
   };
 
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10">
+    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10 space-y-8">
       <AdminHeader
         title="Texture & Material Library"
         subtitle="Manage reusable PBR materials (leather, fabric, wood, metal) with realistic surface depth, roughness, and tiling."
@@ -166,7 +182,7 @@ export const AdminTextures = () => {
 
       {notice && (
         <div
-          className={`mb-6 p-4 rounded-xl border flex items-center gap-3 text-xs font-medium shadow-sm ${
+          className={`p-4 rounded-xl border flex items-center gap-3 text-xs font-medium shadow-sm ${
             notice.type === "error"
               ? "bg-red-50 border-red-200 text-red-800"
               : "bg-emerald-50 border-emerald-200 text-emerald-900"
@@ -181,11 +197,12 @@ export const AdminTextures = () => {
         </div>
       )}
 
+      {/* Top Row: Configuration Form + Side Square Real-Time 3D Material Preview */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
         {/* Add / Edit Material Form */}
         <form
           onSubmit={handleSubmit}
-          className="lg:col-span-5 bg-white p-6 sm:p-8 rounded-2xl border border-neutral-200 space-y-5"
+          className="lg:col-span-7 bg-white p-6 sm:p-8 rounded-2xl border border-neutral-200 space-y-5"
         >
           <div className="flex items-center justify-between border-b border-neutral-100 pb-3">
             <h2 className="text-base font-serif font-semibold text-[#0d3422] flex items-center gap-2">
@@ -202,38 +219,37 @@ export const AdminTextures = () => {
             )}
           </div>
 
-          <div>
-            <label className="block text-xs font-semibold text-neutral-700 uppercase tracking-wider mb-1.5">
-              Material / Texture Name *
-            </label>
-            <input
-              type="text"
-              required
-              value={form.name}
-              onChange={(e) => setForm({ ...form, name: e.target.value })}
-              placeholder="e.g., Full-Grain Pebble Leather"
-              className="w-full text-sm px-3.5 py-2.5 border border-neutral-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0d3422]"
-            />
-          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label className="block text-xs font-semibold text-neutral-700 uppercase tracking-wider mb-1.5">
+                Material / Texture Name *
+              </label>
+              <input
+                type="text"
+                required
+                value={form.name}
+                onChange={(e) => setForm({ ...form, name: e.target.value })}
+                placeholder="e.g., Full-Grain Pebble Leather"
+                className="w-full text-sm px-3.5 py-2.5 border border-neutral-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0d3422]"
+              />
+            </div>
 
-          <div>
-            <label className="block text-xs font-semibold text-neutral-700 uppercase tracking-wider mb-1.5">
-              Material Preset *
-            </label>
-            <select
-              value={form.materialType}
-              onChange={(e) => handleMaterialTypeChange(e.target.value)}
-              className="w-full text-sm px-3.5 py-2.5 border border-neutral-200 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-[#0d3422]"
-            >
-              {Object.entries(MATERIAL_PRESETS).map(([key, preset]) => (
-                <option key={key} value={key}>
-                  {preset.label}
-                </option>
-              ))}
-            </select>
-            <p className="text-[11px] text-neutral-400 mt-1">
-              Automatically sets realistic PBR roughness, sheen, metalness, and bump depth.
-            </p>
+            <div>
+              <label className="block text-xs font-semibold text-neutral-700 uppercase tracking-wider mb-1.5">
+                Material Preset *
+              </label>
+              <select
+                value={form.materialType}
+                onChange={(e) => applyPresetValues(e.target.value)}
+                className="w-full text-sm px-3.5 py-2.5 border border-neutral-200 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-[#0d3422]"
+              >
+                {Object.entries(MATERIAL_PRESETS).map(([key, preset]) => (
+                  <option key={key} value={key}>
+                    {preset.label}
+                  </option>
+                ))}
+              </select>
+            </div>
           </div>
 
           {/* Primary Texture Image Upload */}
@@ -264,9 +280,9 @@ export const AdminTextures = () => {
                 <img
                   src={resolveAssetUrl(form.textureUrl)}
                   alt="Texture preview"
-                  className="w-14 h-14 rounded-lg object-cover border border-neutral-200"
+                  className="w-12 h-12 rounded-lg object-cover border border-neutral-200 flex-shrink-0"
                 />
-                <span className="text-[11px] font-mono text-emerald-800 truncate">
+                <span className="text-[11px] font-mono text-emerald-800 truncate flex-1">
                   {form.textureUrl}
                 </span>
               </div>
@@ -275,62 +291,116 @@ export const AdminTextures = () => {
 
           {/* Optional Pro PBR Maps (Normal + Roughness) */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div className="p-3 rounded-xl border border-neutral-200 bg-neutral-50/50 space-y-2">
-              <p className="text-[11px] font-semibold text-neutral-700">
-                Normal Map <span className="text-neutral-400 font-normal">(Optional)</span>
+            <div className="p-3.5 rounded-xl border border-neutral-200 bg-neutral-50/50 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-[11px] font-semibold text-neutral-700">
+                  Normal Map <span className="text-neutral-400 font-normal">(Optional)</span>
+                </p>
+                {form.normalMapUrl && (
+                  <button
+                    type="button"
+                    onClick={() => clearOptionalMap("normalMapUrl")}
+                    className="text-[10px] text-neutral-500 hover:text-red-600 inline-flex items-center gap-0.5"
+                    title="Remove custom normal map"
+                  >
+                    <X size={11} /> Remove
+                  </button>
+                )}
+              </div>
+
+              <div className="flex items-center gap-2.5">
+                {form.normalMapUrl && (
+                  <img
+                    src={resolveAssetUrl(form.normalMapUrl)}
+                    alt="Normal map"
+                    className="w-9 h-9 rounded-md object-cover border border-neutral-200 flex-shrink-0"
+                  />
+                )}
+                <label className="cursor-pointer inline-flex items-center gap-1.5 px-2.5 py-1.5 bg-white border border-neutral-300 hover:bg-neutral-100 text-neutral-700 text-[11px] font-semibold rounded-lg transition">
+                  <Upload size={12} />
+                  {uploadingField === "normalMapUrl"
+                    ? `${uploadProgress}%`
+                    : form.normalMapUrl
+                    ? "Replace"
+                    : "Upload"}
+                  <input
+                    type="file"
+                    accept="image/*"
+                    onChange={(e) => handleFileUpload("normalMapUrl", e)}
+                    className="hidden"
+                  />
+                </label>
+              </div>
+              <p className="text-[10px] text-neutral-500 truncate">
+                {form.normalMapUrl ? "Custom normal map connected" : "Using auto-generated normal map"}
               </p>
-              <label className="cursor-pointer inline-flex items-center gap-1.5 px-2.5 py-1.5 bg-white border border-neutral-300 hover:bg-neutral-100 text-neutral-700 text-[11px] font-semibold rounded-lg transition">
-                <Upload size={12} />
-                {uploadingField === "normalMapUrl"
-                  ? `${uploadProgress}%`
-                  : form.normalMapUrl
-                  ? "Replace"
-                  : "Upload"}
-                <input
-                  type="file"
-                  accept="image/*"
-                  onChange={(e) => handleFileUpload("normalMapUrl", e)}
-                  className="hidden"
-                />
-              </label>
-              {form.normalMapUrl && (
-                <p className="text-[10px] text-emerald-700 truncate">Custom normal map attached</p>
-              )}
             </div>
 
-            <div className="p-3 rounded-xl border border-neutral-200 bg-neutral-50/50 space-y-2">
-              <p className="text-[11px] font-semibold text-neutral-700">
-                Roughness Map <span className="text-neutral-400 font-normal">(Optional)</span>
-              </p>
-              <label className="cursor-pointer inline-flex items-center gap-1.5 px-2.5 py-1.5 bg-white border border-neutral-300 hover:bg-neutral-100 text-neutral-700 text-[11px] font-semibold rounded-lg transition">
-                <Upload size={12} />
-                {uploadingField === "roughnessMapUrl"
-                  ? `${uploadProgress}%`
-                  : form.roughnessMapUrl
-                  ? "Replace"
-                  : "Upload"}
-                <input
-                  type="file"
-                  accept="image/*"
-                  onChange={(e) => handleFileUpload("roughnessMapUrl", e)}
-                  className="hidden"
-                />
-              </label>
-              {form.roughnessMapUrl && (
-                <p className="text-[10px] text-emerald-700 truncate">
-                  Custom roughness map attached
+            <div className="p-3.5 rounded-xl border border-neutral-200 bg-neutral-50/50 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-[11px] font-semibold text-neutral-700">
+                  Roughness Map <span className="text-neutral-400 font-normal">(Optional)</span>
                 </p>
-              )}
+                {form.roughnessMapUrl && (
+                  <button
+                    type="button"
+                    onClick={() => clearOptionalMap("roughnessMapUrl")}
+                    className="text-[10px] text-neutral-500 hover:text-red-600 inline-flex items-center gap-0.5"
+                    title="Remove custom roughness map"
+                  >
+                    <X size={11} /> Remove
+                  </button>
+                )}
+              </div>
+
+              <div className="flex items-center gap-2.5">
+                {form.roughnessMapUrl && (
+                  <img
+                    src={resolveAssetUrl(form.roughnessMapUrl)}
+                    alt="Roughness map"
+                    className="w-9 h-9 rounded-md object-cover border border-neutral-200 flex-shrink-0"
+                  />
+                )}
+                <label className="cursor-pointer inline-flex items-center gap-1.5 px-2.5 py-1.5 bg-white border border-neutral-300 hover:bg-neutral-100 text-neutral-700 text-[11px] font-semibold rounded-lg transition">
+                  <Upload size={12} />
+                  {uploadingField === "roughnessMapUrl"
+                    ? `${uploadProgress}%`
+                    : form.roughnessMapUrl
+                    ? "Replace"
+                    : "Upload"}
+                  <input
+                    type="file"
+                    accept="image/*"
+                    onChange={(e) => handleFileUpload("roughnessMapUrl", e)}
+                    className="hidden"
+                  />
+                </label>
+              </div>
+              <p className="text-[10px] text-neutral-500 truncate">
+                {form.roughnessMapUrl
+                  ? "Custom roughness map connected"
+                  : "Using auto-generated roughness map"}
+              </p>
             </div>
           </div>
 
           {/* PBR Parameter Fine-Tuning */}
-          <div className="p-4 rounded-xl border border-neutral-200 bg-[#FAFAF8] space-y-3">
-            <p className="text-[11px] font-bold uppercase tracking-wider text-[#0d3422] flex items-center gap-1.5">
-              <Sparkles size={13} /> PBR Surface Properties
-            </p>
+          <div className="p-4 rounded-xl border border-neutral-200 bg-[#FAFAF8] space-y-3.5">
+            <div className="flex items-center justify-between">
+              <p className="text-[11px] font-bold uppercase tracking-wider text-[#0d3422] flex items-center gap-1.5">
+                <Sparkles size={13} /> PBR Surface Properties
+              </p>
+              <button
+                type="button"
+                onClick={() => applyPresetValues(form.materialType)}
+                className="text-[11px] text-neutral-500 hover:text-[#0d3422] inline-flex items-center gap-1"
+                title="Reset surface properties to selected preset defaults"
+              >
+                <RotateCcw size={11} /> Reset Preset
+              </button>
+            </div>
 
-            <div className="grid grid-cols-2 gap-3 text-xs">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-3 text-xs">
               <div>
                 <label className="flex justify-between text-[11px] text-neutral-600 mb-1">
                   <span>Roughness</span>
@@ -338,7 +408,7 @@ export const AdminTextures = () => {
                 </label>
                 <input
                   type="range"
-                  min="0.05"
+                  min="0"
                   max="1"
                   step="0.01"
                   value={form.roughness}
@@ -365,13 +435,13 @@ export const AdminTextures = () => {
 
               <div>
                 <label className="flex justify-between text-[11px] text-neutral-600 mb-1">
-                  <span>Surface Depth</span>
+                  <span>Normal Intensity</span>
                   <span className="font-mono">{Number(form.bumpScale).toFixed(2)}</span>
                 </label>
                 <input
                   type="range"
-                  min="0.1"
-                  max="2.5"
+                  min="0"
+                  max="3"
                   step="0.05"
                   value={form.bumpScale}
                   onChange={(e) => setForm({ ...form, bumpScale: Number(e.target.value) })}
@@ -394,6 +464,74 @@ export const AdminTextures = () => {
                   className="w-full accent-[#0d3422]"
                 />
               </div>
+
+              <div>
+                <label className="flex justify-between text-[11px] text-neutral-600 mb-1">
+                  <span>Sheen</span>
+                  <span className="font-mono">{Number(form.sheen ?? 0).toFixed(2)}</span>
+                </label>
+                <input
+                  type="range"
+                  min="0"
+                  max="1"
+                  step="0.01"
+                  value={form.sheen ?? 0}
+                  onChange={(e) => setForm({ ...form, sheen: Number(e.target.value) })}
+                  className="w-full accent-[#0d3422]"
+                />
+              </div>
+
+              <div>
+                <label className="flex justify-between text-[11px] text-neutral-600 mb-1">
+                  <span>Reflectivity</span>
+                  <span className="font-mono">{Number(form.reflectivity ?? 0.5).toFixed(2)}</span>
+                </label>
+                <input
+                  type="range"
+                  min="0"
+                  max="1"
+                  step="0.01"
+                  value={form.reflectivity ?? 0.5}
+                  onChange={(e) => setForm({ ...form, reflectivity: Number(e.target.value) })}
+                  className="w-full accent-[#0d3422]"
+                />
+              </div>
+
+              <div>
+                <label className="flex justify-between text-[11px] text-neutral-600 mb-1">
+                  <span>Clearcoat</span>
+                  <span className="font-mono">{Number(form.clearcoat ?? 0).toFixed(2)}</span>
+                </label>
+                <input
+                  type="range"
+                  min="0"
+                  max="1"
+                  step="0.01"
+                  value={form.clearcoat ?? 0}
+                  onChange={(e) => setForm({ ...form, clearcoat: Number(e.target.value) })}
+                  className="w-full accent-[#0d3422]"
+                />
+              </div>
+
+              <div>
+                <label className="flex justify-between text-[11px] text-neutral-600 mb-1">
+                  <span>Clearcoat Roughness</span>
+                  <span className="font-mono">
+                    {Number(form.clearcoatRoughness ?? 0.15).toFixed(2)}
+                  </span>
+                </label>
+                <input
+                  type="range"
+                  min="0"
+                  max="1"
+                  step="0.01"
+                  value={form.clearcoatRoughness ?? 0.15}
+                  onChange={(e) =>
+                    setForm({ ...form, clearcoatRoughness: Number(e.target.value) })
+                  }
+                  className="w-full accent-[#0d3422]"
+                />
+              </div>
             </div>
           </div>
 
@@ -410,83 +548,108 @@ export const AdminTextures = () => {
           </button>
         </form>
 
-        {/* Saved Textures Library */}
-        <div className="lg:col-span-7 bg-white rounded-2xl border border-neutral-200 overflow-hidden">
-          <div className="p-6 border-b border-neutral-100">
+        {/* Side Square-Shaped Real-Time 3D Material Preview */}
+        <div className="lg:col-span-5 lg:sticky lg:top-24 bg-white p-5 sm:p-6 rounded-2xl border border-neutral-200 space-y-3">
+          <div className="border-b border-neutral-100 pb-3">
             <h2 className="text-base font-serif font-semibold text-[#0d3422]">
-              Saved Textures &amp; Materials ({textures.length})
+              Real-Time 3D Material Preview
             </h2>
             <p className="text-xs text-neutral-500 mt-0.5">
-              Assign these materials to product parts during product upload or editing.
+              Reflects uploaded maps and PBR properties using the same studio lighting as product previews.
             </p>
           </div>
 
-          {loading ? (
-            <div className="p-12 text-center text-xs text-neutral-500">
-              Loading material library...
-            </div>
-          ) : textures.length === 0 ? (
-            <div className="p-16 text-center text-neutral-400 space-y-2">
-              <Layers size={30} className="mx-auto opacity-50" />
-              <p className="text-sm font-medium text-neutral-700">No textures added yet</p>
-              <p className="text-xs max-w-xs mx-auto">
-                Upload leather, fabric, wood, or metal textures on the left to reuse across products.
-              </p>
-            </div>
-          ) : (
-            <div className="divide-y divide-neutral-100">
-              {textures.map((tex) => {
-                const presetLabel =
-                  MATERIAL_PRESETS[tex.materialType]?.label || tex.materialType || "PBR";
-                return (
-                  <div
-                    key={tex.id}
-                    className="p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 hover:bg-neutral-50/60 transition"
-                  >
-                    <div className="flex items-center gap-3.5 min-w-0">
-                      <img
-                        src={resolveAssetUrl(tex.textureUrl)}
-                        alt={tex.name}
-                        className="w-14 h-14 rounded-xl object-cover border border-neutral-200 bg-neutral-100 flex-shrink-0"
-                      />
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-2 flex-wrap">
-                          <p className="text-sm font-semibold text-neutral-900 truncate">
-                            {tex.name}
-                          </p>
-                          <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-50 text-[#0d3422] border border-emerald-200 font-semibold uppercase">
-                            {presetLabel}
-                          </span>
-                        </div>
-                        <p className="text-[11px] text-neutral-500 mt-0.5">
-                          Roughness: {Number(tex.roughness ?? 0.5).toFixed(2)} • Depth:{" "}
-                          {Number(tex.bumpScale ?? 1).toFixed(1)} • Tile: {tex.repeat || 1}x
-                        </p>
-                      </div>
-                    </div>
+          <MaterialPreview3D materialConfig={form} />
+        </div>
+      </div>
 
-                    <div className="flex items-center gap-2 self-end sm:self-center flex-shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => handleEdit(tex)}
-                        className="px-3 py-1.5 text-xs font-medium text-neutral-700 border border-neutral-200 rounded-lg hover:bg-neutral-100 inline-flex items-center gap-1"
-                      >
-                        <Edit3 size={13} /> Edit
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleDelete(tex.id)}
-                        className="px-3 py-1.5 text-xs font-medium text-red-700 border border-red-200 rounded-lg hover:bg-red-50 inline-flex items-center gap-1"
-                      >
-                        <Trash2 size={13} /> Delete
-                      </button>
+      {/* Saved Textures Library */}
+      <div className="bg-white rounded-2xl border border-neutral-200 overflow-hidden">
+        <div className="p-6 border-b border-neutral-100">
+          <h2 className="text-base font-serif font-semibold text-[#0d3422]">
+            Saved Textures &amp; Materials ({textures.length})
+          </h2>
+          <p className="text-xs text-neutral-500 mt-0.5">
+            Assign these materials to product parts during product upload or editing.
+          </p>
+        </div>
+
+        {loading ? (
+          <div className="p-12 text-center text-xs text-neutral-500">
+            Loading material library...
+          </div>
+        ) : textures.length === 0 ? (
+          <div className="p-16 text-center text-neutral-400 space-y-2">
+            <Layers size={30} className="mx-auto opacity-50" />
+            <p className="text-sm font-medium text-neutral-700">No textures added yet</p>
+            <p className="text-xs max-w-xs mx-auto">
+              Upload leather, fabric, wood, or metal textures above to reuse across products.
+            </p>
+          </div>
+        ) : (
+          <div className="divide-y divide-neutral-100">
+            {textures.map((tex) => {
+              const presetLabel =
+                MATERIAL_PRESETS[tex.materialType]?.label || tex.materialType || "PBR";
+              return (
+                <div
+                  key={tex.id}
+                  className="p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 hover:bg-neutral-50/60 transition"
+                >
+                  <div className="flex items-center gap-3.5 min-w-0">
+                    <img
+                      src={resolveAssetUrl(tex.textureUrl)}
+                      alt={tex.name}
+                      className="w-14 h-14 rounded-xl object-cover border border-neutral-200 bg-neutral-100 flex-shrink-0"
+                    />
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <p className="text-sm font-semibold text-neutral-900 truncate">
+                          {tex.name}
+                        </p>
+                        <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-50 text-[#0d3422] border border-emerald-200 font-semibold uppercase">
+                          {presetLabel}
+                        </span>
+                        {tex.normalMapUrl && (
+                          <span className="text-[10px] px-2 py-0.5 rounded-full bg-neutral-100 text-neutral-600 border border-neutral-200 font-medium">
+                            Normal Map
+                          </span>
+                        )}
+                        {tex.roughnessMapUrl && (
+                          <span className="text-[10px] px-2 py-0.5 rounded-full bg-neutral-100 text-neutral-600 border border-neutral-200 font-medium">
+                            Roughness Map
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-[11px] text-neutral-500 mt-0.5">
+                        Roughness: {Number(tex.roughness ?? 0.5).toFixed(2)} • Metalness:{" "}
+                        {Number(tex.metalness ?? 0).toFixed(2)} • Normal:{" "}
+                        {Number(tex.bumpScale ?? 1).toFixed(2)} • Tile: {tex.repeat || 1}x
+                      </p>
                     </div>
                   </div>
-                );
-              })}
-            </div>
-          )}
-        </div>
+
+                  <div className="flex items-center gap-2 self-end sm:self-center flex-shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => handleEdit(tex)}
+                      className="px-3 py-1.5 text-xs font-medium text-neutral-700 border border-neutral-200 rounded-lg hover:bg-neutral-100 inline-flex items-center gap-1"
+                    >
+                      <Edit3 size={13} /> Edit
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleDelete(tex.id)}
+                      className="px-3 py-1.5 text-xs font-medium text-red-700 border border-red-200 rounded-lg hover:bg-red-50 inline-flex items-center gap-1"
+                    >
+                      <Trash2 size={13} /> Delete
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
       </div>
     </div>
   );

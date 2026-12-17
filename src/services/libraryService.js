@@ -25,7 +25,10 @@ export const MATERIAL_PRESETS = {
     bumpScale: 1.25,
     repeat: 3,
     sheen: 0.25,
+    sheenRoughness: 0.65,
     clearcoat: 0.12,
+    clearcoatRoughness: 0.25,
+    reflectivity: 0.5,
   },
   fabric: {
     label: "Fabric / Cloth",
@@ -34,7 +37,10 @@ export const MATERIAL_PRESETS = {
     bumpScale: 1.0,
     repeat: 4,
     sheen: 0.65,
+    sheenRoughness: 0.55,
     clearcoat: 0.0,
+    clearcoatRoughness: 0.2,
+    reflectivity: 0.35,
   },
   wood: {
     label: "Wood",
@@ -43,7 +49,10 @@ export const MATERIAL_PRESETS = {
     bumpScale: 0.9,
     repeat: 2,
     sheen: 0.0,
+    sheenRoughness: 0.65,
     clearcoat: 0.18,
+    clearcoatRoughness: 0.2,
+    reflectivity: 0.5,
   },
   metal: {
     label: "Brushed Metal",
@@ -52,7 +61,10 @@ export const MATERIAL_PRESETS = {
     bumpScale: 0.65,
     repeat: 3,
     sheen: 0.0,
+    sheenRoughness: 0.65,
     clearcoat: 0.1,
+    clearcoatRoughness: 0.12,
+    reflectivity: 0.8,
   },
   plastic: {
     label: "Matte Plastic",
@@ -61,7 +73,10 @@ export const MATERIAL_PRESETS = {
     bumpScale: 0.35,
     repeat: 2,
     sheen: 0.0,
+    sheenRoughness: 0.65,
     clearcoat: 0.05,
+    clearcoatRoughness: 0.22,
+    reflectivity: 0.45,
   },
   glossy: {
     label: "Glossy / Ceramic",
@@ -70,7 +85,10 @@ export const MATERIAL_PRESETS = {
     bumpScale: 0.3,
     repeat: 2,
     sheen: 0.0,
+    sheenRoughness: 0.65,
     clearcoat: 0.75,
+    clearcoatRoughness: 0.06,
+    reflectivity: 0.75,
   },
   custom: {
     label: "Custom PBR",
@@ -79,7 +97,10 @@ export const MATERIAL_PRESETS = {
     bumpScale: 1.0,
     repeat: 2,
     sheen: 0.0,
+    sheenRoughness: 0.65,
     clearcoat: 0.0,
+    clearcoatRoughness: 0.15,
+    reflectivity: 0.5,
   },
 };
 
@@ -161,22 +182,48 @@ export function subscribeToTextures(onUpdate, onError) {
   );
 }
 
-export async function createTexture(textureData) {
-  if (!db) throw new Error("Firestore database is not initialized.");
-  const preset = MATERIAL_PRESETS[textureData.materialType] || MATERIAL_PRESETS.custom;
+function toFiniteNumber(value, fallback) {
+  if (value === "" || value === null || value === undefined) return fallback;
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? parsed : fallback;
+}
 
-  const payload = {
+function buildTexturePayload(textureData) {
+  const preset = MATERIAL_PRESETS[textureData.materialType] || MATERIAL_PRESETS.custom;
+  const repeat = Math.max(1, Math.round(toFiniteNumber(textureData.repeat, preset.repeat)));
+
+  return {
     name: (textureData.name || "").trim(),
     materialType: textureData.materialType || "leather",
     textureUrl: textureData.textureUrl || "",
     normalMapUrl: textureData.normalMapUrl || "",
     roughnessMapUrl: textureData.roughnessMapUrl || "",
-    roughness: Number(textureData.roughness ?? preset.roughness),
-    metalness: Number(textureData.metalness ?? preset.metalness),
-    bumpScale: Number(textureData.bumpScale ?? preset.bumpScale),
-    repeat: Number(textureData.repeat ?? preset.repeat) || 1,
-    sheen: Number(textureData.sheen ?? preset.sheen),
-    clearcoat: Number(textureData.clearcoat ?? preset.clearcoat),
+    roughness: Math.min(1, Math.max(0, toFiniteNumber(textureData.roughness, preset.roughness))),
+    metalness: Math.min(1, Math.max(0, toFiniteNumber(textureData.metalness, preset.metalness))),
+    bumpScale: Math.min(3, Math.max(0, toFiniteNumber(textureData.bumpScale, preset.bumpScale))),
+    repeat,
+    sheen: Math.min(1, Math.max(0, toFiniteNumber(textureData.sheen, preset.sheen))),
+    sheenRoughness: Math.min(
+      1,
+      Math.max(0, toFiniteNumber(textureData.sheenRoughness, preset.sheenRoughness))
+    ),
+    clearcoat: Math.min(1, Math.max(0, toFiniteNumber(textureData.clearcoat, preset.clearcoat))),
+    clearcoatRoughness: Math.min(
+      1,
+      Math.max(0, toFiniteNumber(textureData.clearcoatRoughness, preset.clearcoatRoughness))
+    ),
+    reflectivity: Math.min(
+      1,
+      Math.max(0, toFiniteNumber(textureData.reflectivity, preset.reflectivity))
+    ),
+  };
+}
+
+export async function createTexture(textureData) {
+  if (!db) throw new Error("Firestore database is not initialized.");
+
+  const payload = {
+    ...buildTexturePayload(textureData),
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   };
@@ -187,20 +234,9 @@ export async function createTexture(textureData) {
 
 export async function updateTexture(textureId, textureData) {
   if (!db || !textureId) throw new Error("Missing Firestore or texture ID.");
-  const preset = MATERIAL_PRESETS[textureData.materialType] || MATERIAL_PRESETS.custom;
 
   const payload = {
-    name: (textureData.name || "").trim(),
-    materialType: textureData.materialType || "leather",
-    textureUrl: textureData.textureUrl || "",
-    normalMapUrl: textureData.normalMapUrl || "",
-    roughnessMapUrl: textureData.roughnessMapUrl || "",
-    roughness: Number(textureData.roughness ?? preset.roughness),
-    metalness: Number(textureData.metalness ?? preset.metalness),
-    bumpScale: Number(textureData.bumpScale ?? preset.bumpScale),
-    repeat: Number(textureData.repeat ?? preset.repeat) || 1,
-    sheen: Number(textureData.sheen ?? preset.sheen),
-    clearcoat: Number(textureData.clearcoat ?? preset.clearcoat),
+    ...buildTexturePayload(textureData),
     updatedAt: serverTimestamp(),
   };
 
