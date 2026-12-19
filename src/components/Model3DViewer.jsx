@@ -52,6 +52,27 @@ function upgradeToPhysicalMaterial(srcMat) {
   return phys;
 }
 
+function createContactShadowTexture() {
+  const size = 256;
+  const canvas = document.createElement("canvas");
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext("2d");
+  const center = size / 2;
+  const grad = ctx.createRadialGradient(center, center, 0, center, center, center);
+  grad.addColorStop(0.0, "rgba(18, 24, 20, 0.24)");
+  grad.addColorStop(0.45, "rgba(18, 24, 20, 0.11)");
+  grad.addColorStop(0.78, "rgba(18, 24, 20, 0.03)");
+  grad.addColorStop(1.0, "rgba(18, 24, 20, 0)");
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, size, size);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
+
 /**
  * Interactive 3D Viewer for .glb models.
  * Supports independent per-part PBR texture materials + color customization:
@@ -218,6 +239,8 @@ export const Model3DViewer = ({
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.NeutralToneMapping;
     renderer.toneMappingExposure = 1.0;
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFShadowMap;
 
     // Studio IBL Environment so leather, wood, fabric, and metal react realistically to light
     const pmremGenerator = new THREE.PMREMGenerator(renderer);
@@ -230,22 +253,55 @@ export const Model3DViewer = ({
     container.innerHTML = "";
     container.appendChild(renderer.domElement);
 
-    // Neutral white studio lighting
+    // Neutral white studio lighting with soft realistic shadows
     const hemiLight = new THREE.HemisphereLight(0xffffff, 0xe8e8e8, 0.9);
     hemiLight.position.set(0, 10, 0);
     scene.add(hemiLight);
 
     const mainDirLight = new THREE.DirectionalLight(0xffffff, 1.45);
-    mainDirLight.position.set(5, 8, 5);
+    mainDirLight.position.set(3.5, 6.5, 4.0);
+    mainDirLight.castShadow = true;
+    mainDirLight.shadow.mapSize.set(2048, 2048);
+    mainDirLight.shadow.camera.near = 0.5;
+    mainDirLight.shadow.camera.far = 18;
+    mainDirLight.shadow.camera.left = -2.8;
+    mainDirLight.shadow.camera.right = 2.8;
+    mainDirLight.shadow.camera.top = 2.8;
+    mainDirLight.shadow.camera.bottom = -2.8;
+    mainDirLight.shadow.bias = -0.0003;
+    mainDirLight.shadow.normalBias = 0.02;
+    mainDirLight.shadow.radius = 4;
     scene.add(mainDirLight);
 
     const fillDirLight = new THREE.DirectionalLight(0xffffff, 0.65);
     fillDirLight.position.set(-5, 3, -5);
     scene.add(fillDirLight);
 
-    const grid = new THREE.GridHelper(6, 12, 0xcbd5ce, 0xe5e7eb);
-    grid.position.y = -0.01;
-    scene.add(grid);
+    // Transparent studio floor receivers: directional cast shadow + soft ambient contact shadow
+    const shadowPlaneGeo = new THREE.PlaneGeometry(16, 16);
+    const shadowPlaneMat = new THREE.ShadowMaterial({
+      color: 0x111814,
+      opacity: 0.22,
+      depthWrite: false,
+    });
+    const shadowPlane = new THREE.Mesh(shadowPlaneGeo, shadowPlaneMat);
+    shadowPlane.rotation.x = -Math.PI / 2;
+    shadowPlane.position.y = -0.001;
+    shadowPlane.receiveShadow = true;
+    scene.add(shadowPlane);
+
+    const contactShadowTex = createContactShadowTexture();
+    const contactShadowGeo = new THREE.PlaneGeometry(1, 1);
+    const contactShadowMat = new THREE.MeshBasicMaterial({
+      map: contactShadowTex,
+      transparent: true,
+      depthWrite: false,
+    });
+    const contactShadowPlane = new THREE.Mesh(contactShadowGeo, contactShadowMat);
+    contactShadowPlane.rotation.x = -Math.PI / 2;
+    contactShadowPlane.position.y = -0.003;
+    contactShadowPlane.visible = false;
+    scene.add(contactShadowPlane);
 
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
@@ -281,6 +337,9 @@ export const Model3DViewer = ({
 
         root.traverse((node) => {
           if (node.isMesh) {
+            node.castShadow = true;
+            node.receiveShadow = true;
+
             const partId = `part_${meshIndex}`;
             const rawName =
               node.name?.trim() ||
@@ -332,6 +391,12 @@ export const Model3DViewer = ({
         });
 
         scene.add(root);
+
+        const footprintX = Math.max(0.8, size.x * scale);
+        const footprintZ = Math.max(0.8, size.z * scale);
+        contactShadowPlane.scale.set(footprintX * 1.45, footprintZ * 1.45, 1);
+        contactShadowPlane.visible = true;
+
         controls.target.set(0, (size.y * scale) / 2, 0);
         controls.update();
 
@@ -384,6 +449,11 @@ export const Model3DViewer = ({
       if (resizeObserver) resizeObserver.disconnect();
       cancelAnimationFrame(animId);
       controls.dispose();
+      shadowPlaneGeo.dispose();
+      shadowPlaneMat.dispose();
+      contactShadowGeo.dispose();
+      contactShadowMat.dispose();
+      contactShadowTex.dispose();
       envRenderTarget.dispose();
       renderer.dispose();
       meshRegistryRef.current.clear();
